@@ -105,7 +105,7 @@ export class Scene3D {
     const { group, turret, barrelPivot } = this.makeTank(colorHex);
     group.position.set(x, 0, z);
     this.scene.add(group);
-    this.tankMeshes.set(tank, { group, turret, barrelPivot });
+    this.tankMeshes.set(tank, { group, turret, barrelPivot, colorHex });
     return group;
   }
 
@@ -162,24 +162,26 @@ export class Scene3D {
   shotVisual(shooter) {
     let v = this.shotVisuals.get(shooter);
     if (!v) {
+      // Tint the shell, trail, and trace to match the shooter's tank color.
+      const tankColor = this.tankMeshes.get(shooter)?.colorHex ?? 0xfde68a;
       const shell = new THREE.Mesh(
         new THREE.SphereGeometry(6, 20, 16),
         new THREE.MeshStandardMaterial({
-          color: 0xfde68a,
-          emissive: 0xf59e0b,
-          emissiveIntensity: 1.4,
+          color: tankColor,
+          emissive: tankColor,
+          emissiveIntensity: 0.6,
         })
       );
       shell.castShadow = true;
       shell.visible = false;
       const trail = new THREE.Line(
         new THREE.BufferGeometry(),
-        new THREE.LineBasicMaterial({ color: 0xfbbf24, transparent: true, opacity: 0.9 })
+        new THREE.LineBasicMaterial({ color: tankColor, transparent: true, opacity: 0.9 })
       );
       trail.visible = false;
       const trace = new THREE.Line(
         new THREE.BufferGeometry(),
-        new THREE.LineBasicMaterial({ color: 0x94a3b8, transparent: true, opacity: 0.45 })
+        new THREE.LineBasicMaterial({ color: tankColor, transparent: true, opacity: 0.45 })
       );
       trace.visible = false;
       this.scene.add(shell, trail, trace);

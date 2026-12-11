@@ -184,9 +184,10 @@ body {
 }
 
 #controls .sliders {
-  display: flex;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
   align-items: center;
-  gap: 22px;
+  gap: 12px 22px;
   width: 100%;
 }
 
@@ -196,7 +197,7 @@ body {
   gap: 10px;
   font-size: 13px;
   color: var(--dim);
-  flex: 1;
+  min-width: 0;
 }
 
 #controls input[type="range"] {
