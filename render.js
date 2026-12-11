@@ -1,0 +1,304 @@
+// render.js — 3D scene: field, tanks, projectiles, explosions
+
+import * as THREE from 'three';
+import { OrbitControls } from './vendor/OrbitControls.js';
+
+export class Scene3D {
+  constructor(canvas) {
+    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+
+    this.scene = new THREE.Scene();
+    this.scene.background = new THREE.Color(0x070b14);
+    this.scene.fog = new THREE.Fog(0x070b14, 1400, 3000);
+
+    this.camera = new THREE.PerspectiveCamera(50, 1, 1, 5000);
+    this.camera.position.set(-120, 820, 1080);
+
+    this.controls = new OrbitControls(this.camera, canvas);
+    this.controls.enableDamping = true;
+    this.controls.dampingFactor = 0.08;
+    this.controls.maxPolarAngle = Math.PI / 2 - 0.06;
+    this.controls.minDistance = 400;
+    this.controls.maxDistance = 2800;
+    this.controls.enablePan = false;
+    this.controls.target.set(0, 0, 0);
+
+    // --- lights ---
+    this.scene.add(new THREE.AmbientLight(0x8899bb, 0.75));
+    const sun = new THREE.DirectionalLight(0xffffff, 1.6);
+    sun.position.set(400, 700, 250);
+    sun.castShadow = true;
+    sun.shadow.mapSize.set(2048, 2048);
+    Object.assign(sun.shadow.camera, {
+      left: -600, right: 600, top: 600, bottom: -600, near: 100, far: 2200,
+    });
+    this.scene.add(sun);
+
+    // --- ground ---
+    const ground = new THREE.Mesh(
+      new THREE.PlaneGeometry(1400, 1400),
+      new THREE.MeshStandardMaterial({ color: 0x14532d, roughness: 0.95 })
+    );
+    ground.rotation.x = -Math.PI / 2;
+    ground.receiveShadow = true;
+    this.ground = ground;
+    this.scene.add(ground);
+
+    const grid = new THREE.GridHelper(1400, 28, 0x2f6f4f, 0x2f6f4f);
+    grid.position.y = 0.5;
+    grid.material.transparent = true;
+    grid.material.opacity = 0.35;
+    this.scene.add(grid);
+
+    // --- per-shot objects: shell + in-flight trail + landed trace,
+    // one set per shooter so continuous mode can run two flights at once ---
+    this.shotVisuals = new Map();
+
+    this.tankMeshes = new Map();
+    this.explosions = [];
+    this.raycaster = new THREE.Raycaster();
+    this._v2 = new THREE.Vector2();
+  }
+
+  // --- tanks: static hull + independently rotating turret ---
+  makeTank(colorHex) {
+    const g = new THREE.Group();          // whole tank, placed on the field
+    const hullGroup = new THREE.Group();  // hull + tracks (never rotates)
+    const turretPivot = new THREE.Group(); // aims independently
+
+    const mat = new THREE.MeshStandardMaterial({
+      color: colorHex, roughness: 0.55, metalness: 0.35,
+    });
+    const dark = new THREE.MeshStandardMaterial({ color: 0x1f2937, roughness: 0.9 });
+
+    const hull = new THREE.Mesh(new THREE.BoxGeometry(58, 16, 40), mat);
+    hull.position.y = 14;
+    const trackGeo = new THREE.BoxGeometry(64, 12, 14);
+    const t1 = new THREE.Mesh(trackGeo, dark);
+    t1.position.set(0, 7, 22);
+    const t2 = new THREE.Mesh(trackGeo, dark);
+    t2.position.set(0, 7, -22);
+
+    // Turret sits on top of the hull; everything inside rotates together.
+    const turret = new THREE.Mesh(new THREE.CylinderGeometry(15, 17, 12, 24), mat);
+    turret.position.y = 3;
+    // Barrel lives in its own pivot so elevation (pitch) can be driven
+    // independently of the hull/turret yaw, in near real-time.
+    const barrelPivot = new THREE.Group();
+    const barrel = new THREE.Mesh(new THREE.CylinderGeometry(3.5, 3.5, 44, 16), dark);
+    barrel.rotation.z = Math.PI / 2;
+    barrel.position.set(28, 4, 0);
+    barrelPivot.add(barrel);
+    turretPivot.add(turret, barrelPivot);
+
+    for (const m of [hull, t1, t2, turret, barrel]) m.castShadow = true;
+    hullGroup.add(hull, t1, t2);
+    turretPivot.position.set(2, 24, 0);
+    g.add(hullGroup, turretPivot);
+    return { group: g, turret: turretPivot, barrelPivot };
+  }
+
+  addTank(tank, x, z, colorHex) {
+    const { group, turret, barrelPivot } = this.makeTank(colorHex);
+    group.position.set(x, 0, z);
+    this.scene.add(group);
+    this.tankMeshes.set(tank, { group, turret, barrelPivot });
+    return group;
+  }
+
+  setTankTransform(tank) {
+    const entry = this.tankMeshes.get(tank);
+    if (!entry) return;
+    entry.group.position.set(tank.x, 0, tank.z);
+    entry.turret.rotation.y = -tank.facing;
+  }
+
+  // Pitch the barrel to match an elevation angle (degrees), for live preview.
+  setTankElevation(tank, degrees) {
+    const entry = this.tankMeshes.get(tank);
+    if (!entry || !entry.barrelPivot) return;
+    entry.barrelPivot.rotation.z = THREE.MathUtils.degToRad(degrees);
+  }
+
+  // Pale blue wind vane floating at the field centre; shows direction only.
+  addWindArrow(angle) {
+    const g = new THREE.Group();
+    const mat = new THREE.MeshStandardMaterial({
+      color: 0xbfdbfe,
+      emissive: 0x3b82f6,
+      emissiveIntensity: 0.5,
+      transparent: true,
+      opacity: 0.8,
+    });
+    const shaft = new THREE.Mesh(new THREE.CylinderGeometry(5, 5, 100, 12), mat);
+    shaft.rotation.z = Math.PI / 2;
+    shaft.position.x = 55;
+    const head = new THREE.Mesh(new THREE.ConeGeometry(16, 34, 16), mat);
+    head.rotation.z = -Math.PI / 2;
+    head.position.x = 120;
+    g.add(shaft, head);
+    g.position.set(0, 170, 0);
+    g.rotation.y = -angle;
+    this.scene.add(g);
+    this.windArrow = g;
+  }
+
+  // Raycast a pointer event onto the ground plane.
+  pickGround(e) {
+    const r = this.renderer.domElement.getBoundingClientRect();
+    this._v2.set(
+      ((e.clientX - r.left) / r.width) * 2 - 1,
+      -((e.clientY - r.top) / r.height) * 2 + 1
+    );
+    this.raycaster.setFromCamera(this._v2, this.camera);
+    const hits = this.raycaster.intersectObject(this.ground);
+    return hits.length ? hits[0].point : null;
+  }
+
+  // Lazily build (and remember) the shell/trail/trace trio for a shooter.
+  shotVisual(shooter) {
+    let v = this.shotVisuals.get(shooter);
+    if (!v) {
+      const shell = new THREE.Mesh(
+        new THREE.SphereGeometry(6, 20, 16),
+        new THREE.MeshStandardMaterial({
+          color: 0xfde68a,
+          emissive: 0xf59e0b,
+          emissiveIntensity: 1.4,
+        })
+      );
+      shell.castShadow = true;
+      shell.visible = false;
+      const trail = new THREE.Line(
+        new THREE.BufferGeometry(),
+        new THREE.LineBasicMaterial({ color: 0xfbbf24, transparent: true, opacity: 0.9 })
+      );
+      trail.visible = false;
+      const trace = new THREE.Line(
+        new THREE.BufferGeometry(),
+        new THREE.LineBasicMaterial({ color: 0x94a3b8, transparent: true, opacity: 0.45 })
+      );
+      trace.visible = false;
+      this.scene.add(shell, trail, trace);
+      v = { shell, trail, trace };
+      this.shotVisuals.set(shooter, v);
+    }
+    return v;
+  }
+
+  updateProjectile(shot, shooter) {
+    const v = shot && shooter ? this.shotVisual(shooter) : null;
+    if (!v || !shot.proj || shot.proj.done) {
+      if (v) {
+        v.shell.visible = false;
+        v.trail.visible = false;
+      }
+      return;
+    }
+    v.shell.visible = true;
+    v.shell.position.copy(shot.proj.pos);
+    if (shot.proj.points.length > 1) {
+      v.trail.visible = true;
+      // Rebuild instead of writing into a stale buffer: setFromPoints on an
+      // existing geometry with a smaller buffer fails, which can throw
+      // mid-turn and wedge the game.
+      v.trail.geometry.dispose();
+      v.trail.geometry = new THREE.BufferGeometry().setFromPoints(
+        shot.proj.points
+      );
+    }
+  }
+
+  setTrace(points, shooter) {
+    const v = this.shotVisual(shooter);
+    if (!v) return;
+    if (!points || points.length < 2) {
+      v.trace.visible = false;
+      return;
+    }
+    v.trace.geometry.dispose();
+    v.trace.geometry = new THREE.BufferGeometry().setFromPoints(points);
+    v.trace.visible = true;
+  }
+
+  explode(x, z, scale = 1) {
+    const group = new THREE.Group();
+
+    const flash = new THREE.Mesh(
+      new THREE.SphereGeometry(10 * scale, 20, 16),
+      new THREE.MeshBasicMaterial({
+        color: 0xfbbf24, transparent: true, opacity: 0.85,
+      })
+    );
+    flash.position.set(x, 10, z);
+
+    const n = 42;
+    const pos = new Float32Array(n * 3);
+    const vels = [];
+    for (let i = 0; i < n; i++) {
+      const v = new THREE.Vector3(
+        Math.random() - 0.5,
+        Math.random() * 1.5 + 0.4,
+        Math.random() - 0.5
+      ).normalize().multiplyScalar((120 + Math.random() * 180) * scale);
+      vels.push(v);
+    }
+    const pgeo = new THREE.BufferGeometry();
+    pgeo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    const pts = new THREE.Points(
+      pgeo,
+      new THREE.PointsMaterial({
+        color: 0xf87171, size: 7 * scale, transparent: true,
+      })
+    );
+    pts.position.set(x, 6, z);
+
+    group.add(flash, pts);
+    this.scene.add(group);
+    this.explosions.push({ group, flash, pts, vels, t: 0, life: 0.9, scale });
+  }
+
+  resize(w, h) {
+    this.renderer.setSize(w, h, false);
+    this.camera.aspect = w / h;
+    this.camera.updateProjectionMatrix();
+  }
+
+  render(dt) {
+    this.controls.update();
+    for (let i = this.explosions.length - 1; i >= 0; i--) {
+      const ex = this.explosions[i];
+      ex.t += dt;
+      const prog = ex.t / ex.life;
+      if (prog >= 1) {
+        this.scene.remove(ex.group);
+        ex.group.traverse((o) => {
+          if (o.geometry) o.geometry.dispose();
+          if (o.material) o.material.dispose();
+        });
+        this.explosions.splice(i, 1);
+        continue;
+      }
+      const a = 1 - prog;
+      ex.flash.scale.setScalar(1 + prog * 6 * ex.scale);
+      ex.flash.material.opacity = 0.85 * a;
+      const attr = ex.pts.geometry.attributes.position;
+      for (let j = 0; j < ex.vels.length; j++) {
+        const v = ex.vels[j];
+        v.y -= 300 * dt;
+        attr.setXYZ(
+          j,
+          attr.getX(j) + v.x * dt,
+          Math.max(0, attr.getY(j) + v.y * dt),
+          attr.getZ(j) + v.z * dt
+        );
+      }
+      attr.needsUpdate = true;
+      ex.pts.material.opacity = a;
+    }
+    this.renderer.render(this.scene, this.camera);
+  }
+}

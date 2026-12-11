@@ -1,0 +1,104 @@
+// audio.js — synthesized sound effects via Web Audio (no asset files).
+// All sounds are built from oscillators and filtered noise buffers, so the
+// game stays a single self-contained bundle.
+
+export class AudioEngine {
+  constructor() {
+    this.ctx = null;
+    this.master = null;
+  }
+
+  // Lazily create/resume the AudioContext (browsers require a user gesture).
+  _ensure() {
+    if (!this.ctx) {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return null;
+      this.ctx = new AC();
+      this.master = this.ctx.createGain();
+      this.master.gain.value = 0.5;
+      this.master.connect(this.ctx.destination);
+    }
+    if (this.ctx.state === 'suspended') this.ctx.resume();
+    return this.ctx;
+  }
+
+  _noiseBuffer(ctx, dur) {
+    const buf = ctx.createBuffer(
+      1,
+      Math.max(1, Math.ceil(ctx.sampleRate * dur)),
+      ctx.sampleRate
+    );
+    const d = buf.getChannelData(0);
+    for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+    return buf;
+  }
+
+  // Pitched sub "thump": a low tone that drops fast in pitch and decays.
+  _sub(ctx, t0, freq, dur, vol) {
+    const o = ctx.createOscillator();
+    const g = ctx.createGain();
+    o.type = 'sine';
+    o.frequency.setValueAtTime(freq, t0);
+    o.frequency.exponentialRampToValueAtTime(Math.max(28, freq * 0.3), t0 + dur);
+    g.gain.setValueAtTime(0.0001, t0);
+    g.gain.exponentialRampToValueAtTime(vol, t0 + 0.012);
+    g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+    o.connect(g);
+    g.connect(this.master);
+    o.start(t0);
+    o.stop(t0 + dur + 0.05);
+  }
+
+  // Filtered noise burst with a downward cutoff sweep (whoosh/boom body).
+  _noiseBurst(ctx, t0, dur, vol, startHz, endHz, q = 0.8) {
+    const src = ctx.createBufferSource();
+    src.buffer = this._noiseBuffer(ctx, dur + 0.1);
+    const f = ctx.createBiquadFilter();
+    f.type = 'lowpass';
+    f.Q.value = q;
+    f.frequency.setValueAtTime(startHz, t0);
+    f.frequency.exponentialRampToValueAtTime(Math.max(40, endHz), t0 + dur);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, t0);
+    g.gain.exponentialRampToValueAtTime(vol, t0 + 0.015);
+    g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+    src.connect(f);
+    f.connect(g);
+    g.connect(this.master);
+    src.start(t0);
+    src.stop(t0 + dur + 0.1);
+  }
+
+  // Cannon firing: bright crack + sub boom + low whoosh body.
+  fire() {
+    const ctx = this._ensure();
+    if (!ctx) return;
+    const t = ctx.currentTime;
+    this._noiseBurst(ctx, t, 0.18, 0.5, 4200, 320, 0.7);
+    this._sub(ctx, t, 130, 0.35, 0.55);
+    this._noiseBurst(ctx, t + 0.01, 0.45, 0.35, 700, 90);
+  }
+
+  // Impact/landing explosion. big = deeper and longer (direct hit).
+  explosion(big = false) {
+    const ctx = this._ensure();
+    if (!ctx) return;
+    const t = ctx.currentTime;
+    const v = big ? 1 : 0.55;
+    this._sub(ctx, t, big ? 90 : 120, big ? 0.8 : 0.45, 0.7 * v);
+    this._noiseBurst(ctx, t, big ? 0.9 : 0.5, 0.6 * v, big ? 900 : 700, 70);
+    if (big) {
+      // secondary debris rumble under the main boom
+      this._noiseBurst(ctx, t + 0.06, 1.2, 0.3, 350, 60);
+    }
+  }
+
+  // Soft ground impact for harmless landings (misses).
+  impact() {
+    const ctx = this._ensure();
+    if (!ctx) return;
+    const t = ctx.currentTime;
+    this._sub(ctx, t, 75, 0.25, 0.25);
+    this._noiseBurst(ctx, t, 0.3, 0.2, 300, 80);
+  }
+}

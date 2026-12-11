@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Artillery Duel 3D</title>
+<link rel="stylesheet" href="style.css">
+<script type="importmap">
+{
+  "imports": {
+    "three": "./vendor/three.module.js",
+    "three/addons/": "./vendor/"
+  }
+}
+</script>
+</head>
+<body>
+<main id="wrap">
+  <header id="hud">
+    <div class="fighter">
+      <span class="name">YOU</span>
+      <div class="hpbar"><div id="hp-player" class="hpfill"></div></div>
+    </div>
+    <div id="status">Your turn &mdash; aim with the sliders, then FIRE</div>
+    <div class="fighter">
+      <span class="name">CPU</span>
+      <div class="hpbar"><div id="hp-cpu" class="hpfill"></div></div>
+    </div>
+  </header>
+
+  <div id="stage">
+    <canvas id="game"></canvas>
+    <div id="overlay" class="hidden">
+      <div id="overlay-text"></div>
+      <button id="restart">Play again</button>
+    </div>
+    <div id="mode-overlay">
+      <div id="mode-title">Choose your mode</div>
+      <div class="mode-buttons">
+        <button class="mode-btn" id="btn-turn">Turn-Based</button>
+        <button class="mode-btn" id="btn-continuous">Continuous</button>
+      </div>
+    </div>
+  </div>
+
+  <footer id="controls">
+    <div class="sliders">
+      <label>Direction
+        <input id="direction" type="range" min="0" max="359" value="315">
+        <span id="dir-val">315&deg;</span>
+      </label>
+      <label>Angle
+        <input id="angle" type="range" min="5" max="85" value="45">
+        <span id="angle-val">45&deg;</span>
+      </label>
+      <label>Velocity
+        <input id="velocity" type="range" min="200" max="1000" value="700">
+        <span id="vel-val">700</span>
+      </label>
+      </div>
+    <button id="fire">FIRE</button>
+  </footer>
+</main>
+
+<script type="module" src="main.js"></script>
+</body>
+</html>
