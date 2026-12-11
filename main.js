@@ -26,6 +26,7 @@ const velInput = document.getElementById('velocity');
 const velVal = document.getElementById('vel-val');
 const fireBtn = document.getElementById('fire');
 const restartBtn = document.getElementById('restart');
+const windToggle = document.getElementById('wind-variable');
 
 const TANK_RADIUS = 34;
 
@@ -41,13 +42,39 @@ const S = {
 };
 
 // New wind on every fresh game: random bearing, strength 25–80 units/s².
-function newWind() {
+// In variable mode the wind becomes a gusting wind: the bearing and
+// strength drift toward fresh random targets every few seconds.
+function newWind(variable) {
   S.wind = {
     angle: Math.random() * Math.PI * 2,
     strength: 25 + Math.random() * 55,
+    variable: !!variable,
+    gustT: 0,
+    targetAngle: 0,
+    targetStrength: 0,
   };
-  if (scene3d.windArrow) scene3d.scene.remove(scene3d.windArrow);
-  scene3d.addWindArrow(S.wind.angle);
+}
+
+// Advance variable (shifting) wind: smooth ease toward gust targets that
+// are re-rolled every 2.5–5.5 s. Direction eases along the shortest arc.
+function updateWind(dt) {
+  const w = S.wind;
+  if (!w || !w.variable) return;
+  w.gustT -= dt;
+  if (w.gustT <= 0) {
+    w.gustT = 2.5 + Math.random() * 3;
+    w.targetAngle =
+      w.angle + (Math.random() - 0.5) * 2.6; // up to ~150° per gust
+    w.targetStrength = 25 + Math.random() * 55;
+  }
+  const TWO_PI = Math.PI * 2;
+  let dA = ((w.targetAngle - w.angle) % TWO_PI + TWO_PI) % TWO_PI;
+  if (dA > Math.PI) dA -= TWO_PI;
+  const k = 1 - Math.exp(-dt * 1.1);
+  w.angle += dA * k;
+  w.strength += (w.targetStrength - w.strength) * k;
+  if (w.angle > Math.PI) w.angle -= TWO_PI;
+  if (w.angle < -Math.PI) w.angle += TWO_PI;
 }
 
 // Drop both tanks at random, but always on opposite sides of the field
@@ -270,7 +297,7 @@ function showModeSelect() {
 function startGame(mode) {
   S.mode = mode;
   modeOverlay.classList.add('hidden');
-  newWind();
+  newWind(windToggle.checked);
   S.player.hp = 100;
   S.cpu.hp = 100;
   placeTanks();
@@ -309,6 +336,17 @@ function frame(ts) {
     last === null ? 0.016 : (ts - last) / 1000
   );
   last = ts;
+
+  // Variable wind gusting: advance the wind, then mirror it on screen.
+  updateWind(dt);
+  if (S.wind) {
+    scene3d.setWindIndicator(
+      S.wind.angle,
+      S.wind.strength,
+      S.wind.variable,
+      ts / 1000
+    );
+  }
 
   for (const shooter of [S.player, S.cpu]) {
     const shot = S.shots.get(shooter);

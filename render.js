@@ -136,8 +136,10 @@ export class Scene3D {
     entry.barrelPivot.rotation.z = THREE.MathUtils.degToRad(degrees);
   }
 
-  // Pale blue wind vane floating at the field centre; shows direction only.
-  addWindArrow(angle) {
+  // Pale blue wind vane floating at the field centre: a single arrow
+  // pointing along the wind bearing, with its overall size scaling with
+  // wind strength. The numeric strength is never shown.
+  buildWindIndicator() {
     const g = new THREE.Group();
     const mat = new THREE.MeshStandardMaterial({
       color: 0xbfdbfe,
@@ -154,9 +156,21 @@ export class Scene3D {
     head.position.x = 120;
     g.add(shaft, head);
     g.position.set(0, 170, 0);
-    g.rotation.y = -angle;
     this.scene.add(g);
     this.windArrow = g;
+  }
+
+  // Drive the indicator each frame from the live wind state: arrow size
+  // tracks strength (25–80 → 0.7×–1.8×). In variable (shifting) mode the
+  // arrow also gently sways in step with the gusting wind; steady mode
+  // holds its rotation still.
+  setWindIndicator(angle, strength, variable = false, t = 0) {
+    if (!this.windArrow) this.buildWindIndicator();
+    const norm = Math.min(1, Math.max(0, (strength - 25) / 55));
+    const size = 0.7 + norm * 1.1;
+    this.windArrow.scale.setScalar(size);
+    this.windArrow.rotation.y = -angle;
+    this.windArrow.position.y = 170 + (variable ? Math.sin(t * 1.6) * 6 : 0);
   }
 
   // Raycast a pointer event onto the ground plane.
