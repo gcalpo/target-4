@@ -116,6 +116,19 @@ export class Scene3D {
     entry.turret.rotation.y = -tank.facing;
   }
 
+  // Remove a tank from the field entirely (once destroyed), freeing GPU
+  // memory. All tank mutators already tolerate missing entries.
+  removeTank(tank) {
+    const entry = this.tankMeshes.get(tank);
+    if (!entry) return;
+    this.scene.remove(entry.group);
+    entry.group.traverse((o) => {
+      if (o.geometry) o.geometry.dispose();
+      if (o.material) o.material.dispose();
+    });
+    this.tankMeshes.delete(tank);
+  }
+
   // Pitch the barrel to match an elevation angle (degrees), for live preview.
   setTankElevation(tank, degrees) {
     const entry = this.tankMeshes.get(tank);

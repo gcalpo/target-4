@@ -148,6 +148,7 @@ function finishShot(shooter) {
     audio.explosion(true);
     target.hp = 0;
     updateHUD();
+    scene3d.removeTank(target);
     if (shooter === S.player) {
       setStatus('DIRECT HIT! CPU destroyed!');
       endGame(true);
@@ -165,6 +166,7 @@ function finishShot(shooter) {
     target.hp -= dmg;
     updateHUD();
     if (target.hp <= 0) {
+      scene3d.removeTank(target);
       if (shooter === S.player) {
         setStatus(`Splash damage: -${dmg}. CPU destroyed!`);
         endGame(true);
@@ -273,8 +275,18 @@ function startGame(mode) {
   S.cpu.hp = 100;
   placeTanks();
   syncDirectionSlider();
-  scene3d.setTankTransform(S.player);
-  scene3d.setTankTransform(S.cpu);
+  // A tank destroyed in a previous game was removed from the scene; rebuild
+  // it so fresh games always start with both tanks on the field.
+  if (!scene3d.tankMeshes.has(S.player)) {
+    scene3d.addTank(S.player, S.player.x, S.player.z, 0x2dd4bf);
+  } else {
+    scene3d.setTankTransform(S.player);
+  }
+  if (!scene3d.tankMeshes.has(S.cpu)) {
+    scene3d.addTank(S.cpu, S.cpu.x, S.cpu.z, 0xf56565);
+  } else {
+    scene3d.setTankTransform(S.cpu);
+  }
   scene3d.setTrace(null, S.player);
   scene3d.setTrace(null, S.cpu);
   fireBtn.disabled = false;
