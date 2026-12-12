@@ -5,6 +5,7 @@ import { Physics } from './physics.js';
 import { AI } from './ai.js';
 import { AudioEngine } from './audio.js';
 import { burst } from './confetti.js';
+import { rollPersonality, rollIntel } from './personalities.js';
 
 const canvas = document.getElementById('game');
 const stage = document.getElementById('stage');
@@ -44,6 +45,9 @@ const S = {
   cpus: [], // free-for-all: each CPU picks its own target
   // One live shot per shooter; continuous mode allows one per shooter at once.
   shots: new Map(),
+  // Damage memory: victim tank → [{ from, dmg, t }], feeds the Avenger
+  // personality's retaliation targeting. Reset each game.
+  attacks: new Map(),
   wind: null, // { angle, strength } — strength kept hidden from the player
 };
 
@@ -122,8 +126,9 @@ function tankGradient(hex) {
 }
 
 // Rebuild the CPU side of the HUD: one HP bar per CPU player, each tinted
-// with that CPU's tank color.
-function buildCpuHud(n) {
+// with that CPU's tank color. Personality labels are only revealed once a
+// game actually starts (`reveal`), so the mode screen stays a mystery.
+function buildCpuHud(n, reveal = false) {
   cpuSide.textContent = '';
   hpEls.cpus = [];
   for (let i = 0; i < n; i++) {
@@ -131,7 +136,8 @@ function buildCpuHud(n) {
     row.className = 'fighter';
     const name = document.createElement('span');
     name.className = 'name';
-    name.textContent = n === 1 ? 'CPU' : `CPU ${i + 1}`;
+    const suffix = reveal ? ` · ${S.cpus[i].personality.label}` : '';
+    name.textContent = n === 1 ? `CPU${suffix}` : `CPU ${i + 1}${suffix}`;
     const bar = document.createElement('div');
     bar.className = 'hpbar';
     const fill = document.createElement('div');
@@ -144,7 +150,8 @@ function buildCpuHud(n) {
   }
 }
 
-// Spawn a fresh set of CPU tank objects for a game.
+// Spawn a fresh set of CPU tank objects for a game, each with a randomly
+// rolled personality and intel tier.
 function makeCpus(n) {
   S.cpus = [];
   for (let i = 0; i < n; i++) {
@@ -153,6 +160,8 @@ function makeCpus(n) {
       z: 0,
       hp: 100,
       facing: 0,
+      personality: rollPersonality(),
+      intel: rollIntel(),
       name: n === 1 ? 'CPU' : `CPU ${i + 1}`,
     });
   }
@@ -216,7 +225,11 @@ function fire(shooter, bearing, elevation, speed) {
     fireBtn.disabled = true;
     if (S.mode === 'turn') S.phase = 'inFlight';
   }
-  setStatus(shooter === S.player ? 'Shot away!' : 'CPU fires...');
+  setStatus(
+    shooter === S.player
+      ? 'Shot away!'
+      : `${shooter.intel.label} ${shooter.personality.label} fires...`
+  );
 }
 
 function directHit(p, t) {
@@ -233,31 +246,21 @@ function findDirectHit(proj, shooter) {
   return null;
 }
 
-// Free-for-all targeting: mostly aim at the nearest living foe, but with a
-// 30% chance to pick any living opponent instead.
-function pickTarget(shooter) {
-  const foes = [S.player, ...S.cpus].filter((t) => t !== shooter && t.hp > 0);
-  if (foes.length === 0) return null;
-  if (Math.random() < 0.7) {
-    let best = foes[0];
-    let bd = Infinity;
-    for (const t of foes) {
-      const d = Math.hypot(t.x - shooter.x, t.z - shooter.z);
-      if (d < bd) {
-        bd = d;
-        best = t;
-      }
-    }
-    return best;
-  }
-  return foes[(Math.random() * foes.length) | 0];
+// Remember that `from` damaged `victim` — the Avenger personality reads this
+// log to pick its retaliation target.
+function recordAttack(victim, from, dmg) {
+  const log = S.attacks.get(victim) || [];
+  log.push({ from, dmg, t: performance.now() });
+  S.attacks.set(victim, log);
 }
 
-// Aim a CPU at its chosen target and orient its turret; returns the shot.
+// Aim a CPU at its personality-chosen target and orient its turret.
 function cpuAim(cpu) {
-  // Fallback to the field centre if no living foe remains (defensive).
-  const target = pickTarget(cpu) || { x: 0, z: 0 };
-  const shot = AI.computeShot(cpu, target, S.wind);
+  const foes = [S.player, ...S.cpus].filter((t) => t !== cpu && t.hp > 0);
+  // Defensive fallback: aim at the field centre if no living foe remains.
+  const target =
+    (foes.length ? cpu.personality.pick(foes, cpu, S) : null) || { x: 0, z: 0 };
+  const shot = AI.computeShot(cpu, target, S.wind, cpu.intel);
   cpu.facing = shot.bearing;
   scene3d.setTankTransform(cpu);
   return shot;
@@ -276,6 +279,7 @@ function finishShot(shooter) {
   if (hitTank) {
     scene3d.explode(proj.pos.x, proj.pos.z, 4);
     audio.explosion(true);
+    recordAttack(hitTank, shooter, 100);
     hitTank.hp = 0;
     updateHUD();
     scene3d.removeTank(hitTank);
@@ -313,6 +317,7 @@ function finishShot(shooter) {
   if (hits.length > 0) {
     audio.explosion(false);
     for (const { t, dmg } of hits) {
+      recordAttack(t, shooter, dmg);
       t.hp = Math.max(0, t.hp - dmg);
       if (t.hp === 0) scene3d.removeTank(t);
     }
@@ -448,6 +453,7 @@ function showModeSelect() {
   fireBtn.disabled = true;
   overlay.classList.add('hidden');
   modeOverlay.classList.remove('hidden');
+  buildCpuHud(S.cpus.length, false); // hide personalities again on the menu
   setStatus('Pick a mode to start');
 }
 
@@ -460,8 +466,9 @@ function startGame(mode) {
   // in a previous game are gone from the scene, so recreate them all.
   scene3d.removeTank(S.player);
   for (const c of S.cpus) scene3d.removeTank(c);
+  S.attacks.clear(); // fresh damage memory each game
   makeCpus(S.cpuCount);
-  buildCpuHud(S.cpuCount);
+  buildCpuHud(S.cpuCount, true); // personalities revealed once the battle starts
   placeTanks();
   syncDirectionSlider();
   scene3d.addTank(S.player, S.player.x, S.player.z, 0x2dd4bf);
