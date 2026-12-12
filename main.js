@@ -214,6 +214,10 @@ function finishShot(shooter) {
     if (shooter === S.player) {
       if (S.mode === 'turn') cpuTurn();
       else fireBtn.disabled = false;
+    } else if (S.mode === 'turn') {
+      // The CPU's non-fatal splash on the player still ends the CPU's
+      // turn so control returns to the player.
+      nextPlayerTurn();
     }
   } else {
     audio.impact();
