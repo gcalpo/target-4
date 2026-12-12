@@ -111,6 +111,27 @@ body {
   display: none;
 }
 
+/* Turn marker: in turn mode the HUD row whose turn it is gets an amber
+   outline with a soft pulse; everyone else stays plain. */
+.active-turn {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+  border-radius: 8px;
+  animation: turnPulse 1.6s ease-in-out infinite;
+}
+.active-turn .name {
+  color: var(--accent);
+}
+@keyframes turnPulse {
+  0%,
+  100% {
+    box-shadow: 0 0 6px rgba(251, 191, 36, 0.25);
+  }
+  50% {
+    box-shadow: 0 0 18px rgba(251, 191, 36, 0.55);
+  }
+}
+
 /* ---- Stage ---- */
 #stage {
   position: relative;

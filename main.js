@@ -18,6 +18,7 @@ const overlay = document.getElementById('overlay');
 const modeOverlay = document.getElementById('mode-overlay');
 const overlayText = document.getElementById('overlay-text');
 const cpuSide = document.getElementById('cpus');
+const youSide = document.getElementById('you-side');
 const hpEls = {
   player: document.getElementById('hp-player'),
   cpus: [],
@@ -48,7 +49,7 @@ const S = {
   // personality's retaliation targeting. Reset each game.
   attacks: new Map(),
   wind: null, // { angle, strength } — strength kept hidden from the player
-  terrainType: 'hills', // picked on the mode screen: flat | hills | mountains
+  terrainType: 'hills', // picked on the mode screen: flat | hills | mountains | peaks
   windMode: 'shifting', // picked on the mode screen: none | steady | shifting
   gameMode: 'continuous', // picked on the mode screen: turn | continuous
   heightFn: makeTerrain('hills'), // terrain height sampler, rebuilt each game
@@ -190,6 +191,20 @@ function updateHUD() {
   });
 }
 
+// In turn mode, mark whose turn it is with a glow on the HUD: the player's
+// column while aiming, the CPU row of whoever is aiming/firing. Every other
+// phase (in flight, continuous, menu, game over) shows no highlight.
+function updateTurnHighlight() {
+  const inTurn = S.mode === 'turn';
+  youSide.classList.toggle('active-turn', inTurn && S.phase === 'playerAim');
+  cpuSide.querySelectorAll('.fighter').forEach((row, i) => {
+    row.classList.toggle(
+      'active-turn',
+      inTurn && S.phase === 'cpuTurn' && i === turnCpuIdx
+    );
+  });
+}
+
 // Direction slider: yaw the player's turret live, 0–359° in world
 // (x, z) convention to match the bearing used at launch time.
 directionInput.addEventListener('input', () => {
@@ -237,6 +252,7 @@ function fire(shooter, bearing, elevation, speed) {
       ? 'Shot away!'
       : `${shooter.intel.label} ${shooter.personality.label} fires...`
   );
+  updateTurnHighlight();
 }
 
 function directHit(p, t) {
@@ -384,6 +400,7 @@ function nextPlayerTurn() {
   S.phase = 'playerAim';
   fireBtn.disabled = false;
   setStatus('Your turn \u2014 aim with the sliders, then FIRE');
+  updateTurnHighlight();
 }
 
 // Turn-mode CPU salvo: after the player fires, each living CPU takes a turn
@@ -407,6 +424,7 @@ function runNextCpuTurn() {
   }
   const cpu = S.cpus[turnCpuIdx];
   setStatus(`${cpu.name} is aiming...`);
+  updateTurnHighlight();
   const shot = cpuAim(cpu);
   setTimeout(() => {
     if (S.phase !== 'cpuTurn') return;
@@ -416,6 +434,7 @@ function runNextCpuTurn() {
 
 function endGame(playerWon) {
   S.phase = 'gameOver';
+  updateTurnHighlight(); // no turn to mark once the battle is over
   if (cpuTimer) {
     clearTimeout(cpuTimer);
     cpuTimer = null;
@@ -464,6 +483,7 @@ function showModeSelect() {
   overlay.classList.add('hidden');
   modeOverlay.classList.remove('hidden');
   buildCpuHud(S.cpus.length, false); // hide personalities again on the menu
+  updateTurnHighlight(); // menu has no active turn
   setStatus('Pick a mode to start');
 }
 
@@ -513,6 +533,7 @@ function startGame(mode) {
     S.phase = 'playerAim';
     setStatus(`Turn-based vs ${foeText} — aim with the sliders, then FIRE`);
   }
+  updateTurnHighlight();
 }
 
 // --- main loop ---
