@@ -47,11 +47,12 @@ export class Scene3D {
     this.ground = ground;
     this.scene.add(ground);
 
-    const grid = new THREE.GridHelper(1400, 28, 0x2f6f4f, 0x2f6f4f);
-    grid.position.y = 0.5;
-    grid.material.transparent = true;
-    grid.material.opacity = 0.35;
+    const grid = this.makeGrid(null);
+    this.grid = grid;
     this.scene.add(grid);
+
+    // Terrain height sampler; null = flat land (the historic behavior).
+    this.heightFn = null;
 
     // --- per-shot objects: shell + in-flight trail + landed trace,
     // one set per shooter so continuous mode can run two flights at once ---
@@ -61,6 +62,101 @@ export class Scene3D {
     this.explosions = [];
     this.raycaster = new THREE.Raycaster();
     this._v2 = new THREE.Vector2();
+  }
+
+  // Subdivided grid lines draped over the terrain (replaces the old flat
+  // GridHelper, whose long straight chords would cut through hills).
+  makeGrid(heightFn) {
+    const HALF = 700;
+    const STEP = 50; // spacing between grid lines
+    const SAMPLE = 25; // sample spacing along each line
+    const y = (x, z) => (heightFn ? heightFn(x, z) : 0) + 0.5;
+    const pos = [];
+    for (let i = 0; i <= 2 * HALF; i += STEP) {
+      const c = -HALF + i;
+      for (let s = -HALF; s < HALF; s += SAMPLE) {
+        pos.push(s, y(s, c), c, s + SAMPLE, y(s + SAMPLE, c), c); // along x
+        pos.push(c, y(c, s), s, c, y(c, s + SAMPLE), s + SAMPLE); // along z
+      }
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    const mat = new THREE.LineBasicMaterial({
+      color: 0x2f6f4f,
+      transparent: true,
+      opacity: 0.35,
+    });
+    return new THREE.LineSegments(geo, mat);
+  }
+
+  // Altitude → ground color: deep forest in the lowlands, base green near
+  // sea level, rocky gray on the mid slopes, snow on the peaks.
+  static COLOR_STOPS = [
+    [-170, 0x0d3b21],
+    [0, 0x14532d],
+    [65, 0x78716c],
+    [115, 0xd6d3d1],
+    [160, 0xfafaf9],
+  ];
+
+  static terrainColorAt(h, out) {
+    const stops = Scene3D.COLOR_STOPS;
+    if (h <= stops[0][0]) return out.setHex(stops[0][1]);
+    const last = stops[stops.length - 1];
+    if (h >= last[0]) return out.setHex(last[1]);
+    for (let i = 0; i < stops.length - 1; i++) {
+      const [h0, c0] = stops[i];
+      const [h1, c1] = stops[i + 1];
+      if (h <= h1) {
+        const t = (h - h0) / (h1 - h0);
+        out.setHex(c0).lerp(new THREE.Color(c1), t);
+        return out;
+      }
+    }
+    return out.setHex(last[1]);
+  }
+
+  // Reshape the battlefield: displace the ground mesh with the height
+  // sampler, tint it by altitude, drape the grid over it, and remember it
+  // so tanks and explosions sit on the surface. Pass null for flat land.
+  setTerrain(heightFn) {
+    this.heightFn = heightFn || null;
+    const geo = new THREE.PlaneGeometry(1400, 1400, 96, 96);
+    geo.rotateX(-Math.PI / 2);
+    let colored = false;
+    if (this.heightFn) {
+      const pos = geo.attributes.position;
+      const colors = new Float32Array(pos.count * 3);
+      const c = new THREE.Color();
+      for (let i = 0; i < pos.count; i++) {
+        const y = this.heightFn(pos.getX(i), pos.getZ(i));
+        pos.setY(i, y);
+        Scene3D.terrainColorAt(y, c);
+        colors[i * 3] = c.r;
+        colors[i * 3 + 1] = c.g;
+        colors[i * 3 + 2] = c.b;
+      }
+      pos.needsUpdate = true;
+      geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+      geo.computeVertexNormals();
+      colored = true;
+    }
+    this.ground.geometry.dispose();
+    this.ground.geometry = geo;
+    this.ground.rotation.set(0, 0, 0);
+    this.ground.material.dispose();
+    this.ground.material = new THREE.MeshStandardMaterial({
+      color: colored ? 0xffffff : 0x14532d,
+      vertexColors: colored,
+      roughness: 0.95,
+    });
+    this.scene.remove(this.grid);
+    this.grid.traverse((o) => {
+      if (o.geometry) o.geometry.dispose();
+      if (o.material) o.material.dispose();
+    });
+    this.grid = this.makeGrid(this.heightFn);
+    this.scene.add(this.grid);
   }
 
   // --- tanks: static hull + independently rotating turret ---
@@ -112,7 +208,8 @@ export class Scene3D {
   setTankTransform(tank) {
     const entry = this.tankMeshes.get(tank);
     if (!entry) return;
-    entry.group.position.set(tank.x, 0, tank.z);
+    const y = this.heightFn ? this.heightFn(tank.x, tank.z) : 0;
+    entry.group.position.set(tank.x, y, tank.z);
     entry.turret.rotation.y = -tank.facing;
   }
 
@@ -155,7 +252,7 @@ export class Scene3D {
     head.rotation.z = -Math.PI / 2;
     head.position.x = 120;
     g.add(shaft, head);
-    g.position.set(0, 170, 0);
+    g.position.set(0, 230, 0);
     this.scene.add(g);
     this.windArrow = g;
   }
@@ -170,7 +267,7 @@ export class Scene3D {
     const size = 0.7 + norm * 1.1;
     this.windArrow.scale.setScalar(size);
     this.windArrow.rotation.y = -angle;
-    this.windArrow.position.y = 170 + (variable ? Math.sin(t * 1.6) * 6 : 0);
+    this.windArrow.position.y = 230 + (variable ? Math.sin(t * 1.6) * 6 : 0);
   }
 
   // Raycast a pointer event onto the ground plane.
@@ -254,6 +351,7 @@ export class Scene3D {
   }
 
   explode(x, z, scale = 1) {
+    const baseY = this.heightFn ? this.heightFn(x, z) : 0;
     const group = new THREE.Group();
 
     const flash = new THREE.Mesh(
@@ -262,7 +360,7 @@ export class Scene3D {
         color: 0xfbbf24, transparent: true, opacity: 0.85,
       })
     );
-    flash.position.set(x, 10, z);
+    flash.position.set(x, baseY + 10, z);
 
     const n = 42;
     const pos = new Float32Array(n * 3);
@@ -283,7 +381,7 @@ export class Scene3D {
         color: 0xf87171, size: 7 * scale, transparent: true,
       })
     );
-    pts.position.set(x, 6, z);
+    pts.position.set(x, baseY + 6, z);
 
     group.add(flash, pts);
     this.scene.add(group);

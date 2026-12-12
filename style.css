@@ -154,7 +154,8 @@ body {
 /* Toggle rows on the mode screen (mode, wind steady↔shifting). */
 #wind-toggle-row,
 #mode-toggle-row,
-#cpu-count-row {
+#cpu-count-row,
+#terrain-row {
   display: flex;
   align-items: center;
   gap: 12px;

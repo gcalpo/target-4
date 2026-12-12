@@ -6,11 +6,11 @@ import * as THREE from 'three';
 export const Physics = (() => {
   const GRAVITY = 320; // world-units/s^2 pull on the y axis
 
-  function launch(origin, bearing, elevationDeg, speed) {
+  function launch(origin, bearing, elevationDeg, speed, baseY = 8) {
     const el = (elevationDeg * Math.PI) / 180;
     const horiz = speed * Math.cos(el);
     return {
-      pos: new THREE.Vector3(origin.x, 8, origin.z),
+      pos: new THREE.Vector3(origin.x, baseY, origin.z),
       vel: new THREE.Vector3(
         Math.cos(bearing) * horiz,
         speed * Math.sin(el),
@@ -23,7 +23,8 @@ export const Physics = (() => {
 
   // wind: optional { angle, strength } — a constant horizontal force on the
   // projectile. Strength is deliberately never revealed to the player.
-  function step(p, dt, wind = null) {
+  // heightFn: optional terrain height sampler; shells land on the hills.
+  function step(p, dt, wind = null, heightFn = null) {
     if (p.done) return;
     p.vel.y -= GRAVITY * dt;
     if (wind) {
@@ -36,8 +37,10 @@ export const Physics = (() => {
     // well beyond the 1400-unit field, so the turn can never stall on a
     // shell that lands off the map.
     const HALF = 700;
-    if (p.pos.y <= 0 || Math.abs(p.pos.x) > HALF + 60 || Math.abs(p.pos.z) > HALF + 60) {
-      p.pos.y = Math.max(0, p.pos.y);
+    const groundY = heightFn ? heightFn(p.pos.x, p.pos.z) : 0;
+    const groundHit = p.pos.y <= groundY;
+    if (groundHit || Math.abs(p.pos.x) > HALF + 60 || Math.abs(p.pos.z) > HALF + 60) {
+      if (groundHit) p.pos.y = groundY; // rest on the terrain surface
       p.done = true;
     }
   }

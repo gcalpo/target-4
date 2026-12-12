@@ -6,6 +6,7 @@ import { AI } from './ai.js';
 import { AudioEngine } from './audio.js';
 import { burst } from './confetti.js';
 import { rollPersonality, rollIntel } from './personalities.js';
+import { makeTerrain } from './terrain.js';
 
 const canvas = document.getElementById('game');
 const stage = document.getElementById('stage');
@@ -49,6 +50,8 @@ const S = {
   // personality's retaliation targeting. Reset each game.
   attacks: new Map(),
   wind: null, // { angle, strength } — strength kept hidden from the player
+  terrainType: 'flat', // picked on the mode screen: flat | hills | mountains
+  heightFn: makeTerrain('flat'), // terrain height sampler, rebuilt each game
 };
 
 // New wind on every fresh game: random bearing, strength 25–80 units/s².
@@ -218,7 +221,13 @@ restartBtn.addEventListener('click', showModeSelect);
 function fire(shooter, bearing, elevation, speed) {
   audio.fire();
   S.shots.set(shooter, {
-    proj: Physics.launch(shooter, bearing, elevation, speed),
+    proj: Physics.launch(
+      shooter,
+      bearing,
+      elevation,
+      speed,
+      S.heightFn(shooter.x, shooter.z) + 8
+    ),
   });
   scene3d.setTrace(null, shooter);
   if (shooter === S.player) {
@@ -234,7 +243,10 @@ function fire(shooter, bearing, elevation, speed) {
 
 function directHit(p, t) {
   const d = Math.hypot(p.pos.x - t.x, p.pos.z - t.z);
-  return d <= TANK_RADIUS && p.pos.y <= 45;
+  // Height is measured relative to the tank's own ground level, so a shell
+  // grazing a hilltop tank still counts even at high absolute altitude.
+  const gy = S.heightFn(t.x, t.z);
+  return d <= TANK_RADIUS && p.pos.y <= gy + 45;
 }
 
 // Free-for-all: a shell can directly hit any living tank but its shooter.
@@ -467,6 +479,9 @@ function startGame(mode) {
   scene3d.removeTank(S.player);
   for (const c of S.cpus) scene3d.removeTank(c);
   S.attacks.clear(); // fresh damage memory each game
+  // Sculpt a fresh battlefield of the chosen terrain type before placing.
+  S.heightFn = makeTerrain(S.terrainType);
+  scene3d.setTerrain(S.heightFn);
   makeCpus(S.cpuCount);
   buildCpuHud(S.cpuCount, true); // personalities revealed once the battle starts
   placeTanks();
@@ -518,7 +533,7 @@ function frame(ts) {
   for (const shooter of [S.player, ...S.cpus]) {
     const shot = S.shots.get(shooter);
     if (shot && !shot.proj.done) {
-      Physics.step(shot.proj, dt, S.wind);
+      Physics.step(shot.proj, dt, S.wind, S.heightFn);
       if (shot.proj.done || findDirectHit(shot.proj, shooter)) {
         finishShot(shooter);
       }
@@ -544,12 +559,22 @@ document.getElementById('start-battle').addEventListener('click', () => {
 });
 
 // CPU player count (1–5) picked on the mode screen.
-document.querySelectorAll('.count-btn').forEach((btn) => {
+document.querySelectorAll('.count-btn:not(.terrain-btn)').forEach((btn) => {
   btn.addEventListener('click', () => {
-    document.querySelectorAll('.count-btn').forEach((b) =>
+    document.querySelectorAll('.count-btn:not(.terrain-btn)').forEach((b) =>
       b.classList.toggle('active', b === btn)
     );
     S.cpuCount = +btn.dataset.count;
+  });
+});
+
+// Terrain type picked on the mode screen.
+document.querySelectorAll('.terrain-btn').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('.terrain-btn').forEach((b) =>
+      b.classList.toggle('active', b === btn)
+    );
+    S.terrainType = btn.dataset.terrain;
   });
 });
 
