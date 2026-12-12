@@ -4,6 +4,7 @@ import { Scene3D } from './render.js';
 import { Physics } from './physics.js';
 import { AI } from './ai.js';
 import { AudioEngine } from './audio.js';
+import { burst } from './confetti.js';
 
 const canvas = document.getElementById('game');
 const stage = document.getElementById('stage');
@@ -264,6 +265,7 @@ function endGame(playerWon) {
     overlayText.textContent = playerWon ? 'VICTORY!' : 'DEFEATED';
     overlayText.className = playerWon ? 'win' : 'lose';
     overlay.classList.remove('hidden');
+    if (playerWon) burst();
   }, 700);
 }
 
