@@ -203,10 +203,8 @@ body {
   transition: transform 0.2s ease;
 }
 
-.wind-switch input:checked + .slider-toggle {
-  background: #3b82f6;
-}
-
+/* Toggle track stays neutral in both positions — neither side of a toggle
+   is "on" by default; only the knob position shows the choice. */
 .wind-switch input:checked + .slider-toggle::before {
   transform: translateX(34px);
 }
