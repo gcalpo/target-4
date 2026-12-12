@@ -173,7 +173,7 @@ body {
 }
 
 /* Toggle rows on the mode screen (mode, wind steady↔shifting). */
-#wind-toggle-row,
+#wind-row,
 #mode-toggle-row,
 #cpu-count-row,
 #terrain-row {

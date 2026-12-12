@@ -41,22 +41,22 @@
         </label>
         <span>Continuous</span>
       </div>
-      <div id="wind-toggle-row">
-        <span>Wind: steady</span>
-        <label class="wind-switch">
-          <input type="checkbox" id="wind-variable" checked>
-          <span class="slider-toggle"></span>
-        </label>
-        <span>shifting</span>
+      <div id="wind-row">
+        <span>Wind</span>
+        <div class="count-buttons">
+          <button class="count-btn wind-btn" data-wind="none">None</button>
+          <button class="count-btn wind-btn" data-wind="steady">Steady</button>
+          <button class="count-btn wind-btn active" data-wind="shifting">Shifting</button>
+        </div>
       </div>
       <div id="cpu-count-row">
         <span>CPU players</span>
         <div class="count-buttons">
-          <button class="count-btn" data-count="1">1</button>
-          <button class="count-btn" data-count="2">2</button>
-          <button class="count-btn" data-count="3">3</button>
-          <button class="count-btn" data-count="4">4</button>
-          <button class="count-btn active" data-count="5">5</button>
+          <button class="count-btn cpu-btn" data-count="1">1</button>
+          <button class="count-btn cpu-btn" data-count="2">2</button>
+          <button class="count-btn cpu-btn" data-count="3">3</button>
+          <button class="count-btn cpu-btn" data-count="4">4</button>
+          <button class="count-btn cpu-btn active" data-count="5">5</button>
         </div>
       </div>
       <div id="terrain-row">

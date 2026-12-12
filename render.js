@@ -279,8 +279,10 @@ export class Scene3D {
 
   // Drive the flag each frame from the live wind state: it yaws to point
   // downwind; in calm air the fabric folds toward the pole and sags (the
-  // hoist edge stays affixed the whole way), and a traveling wave ripples
-  // along it harder in a gale. In variable (shifting) mode the drifting
+  // hoist edge stays affixed the whole way). Vertical cloth creases are
+  // baked in at all times — deeper as the flag hangs limp — so the fabric
+  // never reads as a flat board, even in dead calm. A traveling wave
+  // ripples it harder in a gale; in variable (shifting) mode the drifting
   // gust bearing already animates the yaw, so no extra sway is needed.
   setWindIndicator(angle, strength, variable = false, t = 0) {
     if (!this.flag) this.buildFlagpole();
@@ -288,18 +290,22 @@ export class Scene3D {
     this.flag.rotation.y = -angle;
     const pos = this.flagGeo.attributes.position;
     const hang = 1 - norm;
-    const xScale = 0.4 + 0.6 * norm; // folds in toward the pole when calm
-    const sag = hang * hang * 48; // heavy fabric droops at the free edge
+    const xScale = 0.15 + 0.85 * norm; // limp flag collapses onto the pole
+    const sag = hang * hang * 55; // heavy fabric droops at the free edge
     const speed = 4 + norm * 6; // heavy fabric ripples more slowly
-    const amp = 1.5 + norm * 8;
+    const flutter = strength > 0 ? 1.5 + norm * 8 : 0;
     for (let i = 0; i < pos.count; i++) {
       const bx = this.flagBase[i * 3];
       const by = this.flagBase[i * 3 + 1];
       const u = bx / this.flagLen; // 0 at the pole → 1 at the free edge
-      const wave = Math.sin(u * 7 - t * speed + by * 0.05);
+      // Static creases: phase varies with height so the folds lean and
+      // interleave like real draped cloth.
+      const fold = Math.sin(u * 9 + by * 0.14 + 1.7);
+      const foldAmp = (0.6 + hang * 5.5) * u;
+      const wave = strength > 0 ? Math.sin(u * 7 - t * speed + by * 0.05) : 0;
       pos.setX(i, bx * xScale);
-      pos.setY(i, by - sag * u + wave * norm * 1.5 * u);
-      pos.setZ(i, wave * amp * u);
+      pos.setY(i, by - sag * u + fold * hang * 2 * u + wave * norm * 1.5 * u);
+      pos.setZ(i, fold * foldAmp + wave * flutter * u);
     }
     pos.needsUpdate = true;
   }

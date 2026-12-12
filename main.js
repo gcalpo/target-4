@@ -30,7 +30,6 @@ const velInput = document.getElementById('velocity');
 const velVal = document.getElementById('vel-val');
 const fireBtn = document.getElementById('fire');
 const restartBtn = document.getElementById('restart');
-const windToggle = document.getElementById('wind-variable');
 const modeContinuous = document.getElementById('mode-continuous');
 
 const TANK_RADIUS = 34;
@@ -51,21 +50,24 @@ const S = {
   attacks: new Map(),
   wind: null, // { angle, strength } — strength kept hidden from the player
   terrainType: 'flat', // picked on the mode screen: flat | hills | mountains
+  windMode: 'shifting', // picked on the mode screen: none | steady | shifting
   heightFn: makeTerrain('flat'), // terrain height sampler, rebuilt each game
 };
 
-// New wind on every fresh game: random bearing, strength 25–80 units/s².
-// In variable mode the wind becomes a gusting wind: the bearing and
-// strength drift toward fresh random targets every few seconds.
-function newWind(variable) {
-  S.wind = {
+// New wind on every fresh game. mode: 'none' (dead calm — strength 0, the
+// flag hangs limp), 'steady' (fixed bearing, strength 25–80), or 'shifting'
+// (a gusting wind whose bearing and strength drift toward fresh random
+// targets every few seconds). Strength stays hidden from the player.
+function newWind(mode) {
+  const base = {
     angle: Math.random() * Math.PI * 2,
-    strength: 25 + Math.random() * 55,
-    variable: !!variable,
+    strength: mode === 'none' ? 0 : 25 + Math.random() * 55,
+    variable: mode === 'shifting',
     gustT: 0,
     targetAngle: 0,
     targetStrength: 0,
   };
+  S.wind = base;
 }
 
 // Advance variable (shifting) wind: smooth ease toward gust targets that
@@ -472,7 +474,7 @@ function showModeSelect() {
 function startGame(mode) {
   S.mode = mode;
   modeOverlay.classList.add('hidden');
-  newWind(windToggle.checked);
+  newWind(S.windMode);
   S.player.hp = 100;
   // Rebuild the field for the selected number of CPU players. Tanks killed
   // in a previous game are gone from the scene, so recreate them all.
@@ -559,9 +561,9 @@ document.getElementById('start-battle').addEventListener('click', () => {
 });
 
 // CPU player count (1–5) picked on the mode screen.
-document.querySelectorAll('.count-btn:not(.terrain-btn)').forEach((btn) => {
+document.querySelectorAll('.cpu-btn').forEach((btn) => {
   btn.addEventListener('click', () => {
-    document.querySelectorAll('.count-btn:not(.terrain-btn)').forEach((b) =>
+    document.querySelectorAll('.cpu-btn').forEach((b) =>
       b.classList.toggle('active', b === btn)
     );
     S.cpuCount = +btn.dataset.count;
@@ -575,6 +577,16 @@ document.querySelectorAll('.terrain-btn').forEach((btn) => {
       b.classList.toggle('active', b === btn)
     );
     S.terrainType = btn.dataset.terrain;
+  });
+});
+
+// Wind mode picked on the mode screen: None / Steady / Shifting.
+document.querySelectorAll('.wind-btn').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('.wind-btn').forEach((b) =>
+      b.classList.toggle('active', b === btn)
+    );
+    S.windMode = btn.dataset.wind;
   });
 });
 
