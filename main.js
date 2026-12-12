@@ -30,7 +30,6 @@ const velInput = document.getElementById('velocity');
 const velVal = document.getElementById('vel-val');
 const fireBtn = document.getElementById('fire');
 const restartBtn = document.getElementById('restart');
-const modeContinuous = document.getElementById('mode-continuous');
 
 const TANK_RADIUS = 34;
 // Distinct turret colors for CPU 1..5 so players can tell them apart.
@@ -40,7 +39,7 @@ const S = {
   // menu | playerAim | inFlight | cpuTurn (turn mode) | continuous (continuous mode) | gameOver
   phase: 'menu',
   mode: null, // 'turn' | 'continuous'
-  cpuCount: 5, // selected on the mode screen, 1–5
+  cpuCount: 3, // selected on the mode screen, 1–5
   player: { x: 0, z: 0, hp: 100, facing: 0, name: 'You' },
   cpus: [], // free-for-all: each CPU picks its own target
   // One live shot per shooter; continuous mode allows one per shooter at once.
@@ -49,9 +48,10 @@ const S = {
   // personality's retaliation targeting. Reset each game.
   attacks: new Map(),
   wind: null, // { angle, strength } — strength kept hidden from the player
-  terrainType: 'flat', // picked on the mode screen: flat | hills | mountains
+  terrainType: 'hills', // picked on the mode screen: flat | hills | mountains
   windMode: 'shifting', // picked on the mode screen: none | steady | shifting
-  heightFn: makeTerrain('flat'), // terrain height sampler, rebuilt each game
+  gameMode: 'continuous', // picked on the mode screen: turn | continuous
+  heightFn: makeTerrain('hills'), // terrain height sampler, rebuilt each game
 };
 
 // New wind on every fresh game. mode: 'none' (dead calm — strength 0, the
@@ -172,16 +172,12 @@ function makeCpus(n) {
   }
 }
 
-// Initial field behind the mode-select overlay: matches the on-screen
-// defaults (continuous, shifting wind, 5 CPUs).
-makeCpus(S.cpuCount);
-buildCpuHud(S.cpuCount);
-placeTanks();
+// Initial field behind the Battle Options overlay: matches the on-screen
+// defaults (continuous, shifting wind, 3 CPUs, gentle hills). The wind
+// exists from the start so the flagpole reacts to the wind picker live.
+newWind(S.windMode);
+rebuildField(false);
 syncDirectionSlider();
-scene3d.addTank(S.player, S.player.x, S.player.z, 0x2dd4bf);
-S.cpus.forEach((c, i) => scene3d.addTank(c, c.x, c.z, CPU_COLORS[i % CPU_COLORS.length]));
-scene3d.setTankTransform(S.player);
-S.cpus.forEach((c) => scene3d.setTankTransform(c));
 
 function setStatus(txt) {
   statusEl.textContent = txt;
@@ -471,23 +467,17 @@ function showModeSelect() {
   setStatus('Pick a mode to start');
 }
 
-function startGame(mode) {
-  S.mode = mode;
-  modeOverlay.classList.add('hidden');
-  newWind(S.windMode);
-  S.player.hp = 100;
-  // Rebuild the field for the selected number of CPU players. Tanks killed
-  // in a previous game are gone from the scene, so recreate them all.
+// Rebuild terrain and tanks from the current picker selections. Used for
+// the live preview behind the Battle Options screen (reveal=false keeps
+// personalities hidden) and at game start (reveal=true).
+function rebuildField(reveal) {
   scene3d.removeTank(S.player);
   for (const c of S.cpus) scene3d.removeTank(c);
-  S.attacks.clear(); // fresh damage memory each game
-  // Sculpt a fresh battlefield of the chosen terrain type before placing.
   S.heightFn = makeTerrain(S.terrainType);
   scene3d.setTerrain(S.heightFn);
   makeCpus(S.cpuCount);
-  buildCpuHud(S.cpuCount, true); // personalities revealed once the battle starts
+  buildCpuHud(S.cpuCount, reveal);
   placeTanks();
-  syncDirectionSlider();
   scene3d.addTank(S.player, S.player.x, S.player.z, 0x2dd4bf);
   S.cpus.forEach((c, i) =>
     scene3d.addTank(c, c.x, c.z, CPU_COLORS[i % CPU_COLORS.length])
@@ -498,6 +488,19 @@ function startGame(mode) {
     scene3d.setTrace(null, c);
   }
   scene3d.setTrace(null, S.player);
+}
+
+function startGame(mode) {
+  S.mode = mode;
+  modeOverlay.classList.add('hidden');
+  scene3d.scene.rotation.y = 0; // stop the menu spin; align with slider bearings
+  newWind(S.windMode);
+  S.player.hp = 100;
+  S.attacks.clear(); // fresh damage memory each game
+  // Rebuild the field for the selected terrain and CPU count. Tanks killed
+  // in a previous game are gone from the scene, so recreate them all.
+  rebuildField(true); // personalities revealed once the battle starts
+  syncDirectionSlider();
   fireBtn.disabled = false;
   updateHUD();
   const foeText =
@@ -520,6 +523,13 @@ function frame(ts) {
     last === null ? 0.016 : (ts - last) / 1000
   );
   last = ts;
+
+  // While the Battle Options overlay is up, the preview field turns slowly
+  // around the flagpole so it looks alive behind the menu. In play the
+  // field sits still at bearing 0 so slider angles match the world.
+  if (!modeOverlay.classList.contains('hidden')) {
+    scene3d.scene.rotation.y += dt * 0.12;
+  }
 
   // Variable wind gusting: advance the wind, then mirror it on screen.
   updateWind(dt);
@@ -554,39 +564,54 @@ window.addEventListener('resize', onResize);
 
 onResize();
 updateHUD();
-// The mode switch (unchecked = Turn-Based, checked = Continuous) plus the
-// CPU count picker all feed into one big Start Battle button.
+// The mode buttons (Turn-Based / Continuous) plus the wind, CPU-count, and
+// terrain pickers all feed into one big Start Battle button.
 document.getElementById('start-battle').addEventListener('click', () => {
-  startGame(modeContinuous.checked ? 'continuous' : 'turn');
+  startGame(S.gameMode);
 });
 
-// CPU player count (1–5) picked on the mode screen.
+// Game mode picked on the mode screen.
+document.querySelectorAll('.mode-btn').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('.mode-btn').forEach((b) =>
+      b.classList.toggle('active', b === btn)
+    );
+    S.gameMode = btn.dataset.mode;
+  });
+});
+
+// CPU player count (1–5) picked on the mode screen; refreshes the preview
+// field behind the overlay.
 document.querySelectorAll('.cpu-btn').forEach((btn) => {
   btn.addEventListener('click', () => {
     document.querySelectorAll('.cpu-btn').forEach((b) =>
       b.classList.toggle('active', b === btn)
     );
     S.cpuCount = +btn.dataset.count;
+    rebuildField(false);
   });
 });
 
-// Terrain type picked on the mode screen.
+// Terrain type picked on the mode screen; refreshes the preview field.
 document.querySelectorAll('.terrain-btn').forEach((btn) => {
   btn.addEventListener('click', () => {
     document.querySelectorAll('.terrain-btn').forEach((b) =>
       b.classList.toggle('active', b === btn)
     );
     S.terrainType = btn.dataset.terrain;
+    rebuildField(false);
   });
 });
 
-// Wind mode picked on the mode screen: None / Steady / Shifting.
+// Wind mode picked on the mode screen: None / Steady / Shifting. The
+// preview wind is re-rolled so the flagpole reacts immediately.
 document.querySelectorAll('.wind-btn').forEach((btn) => {
   btn.addEventListener('click', () => {
     document.querySelectorAll('.wind-btn').forEach((b) =>
       b.classList.toggle('active', b === btn)
     );
     S.windMode = btn.dataset.wind;
+    newWind(S.windMode);
   });
 });
 

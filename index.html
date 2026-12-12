@@ -32,14 +32,13 @@
       <button id="restart">Play again</button>
     </div>
     <div id="mode-overlay">
-      <div id="mode-title">Choose your mode</div>
-      <div id="mode-toggle-row">
-        <span>Turn-Based</span>
-        <label class="wind-switch">
-          <input type="checkbox" id="mode-continuous" checked>
-          <span class="slider-toggle"></span>
-        </label>
-        <span>Continuous</span>
+      <div id="mode-title">Battle Options</div>
+      <div id="mode-row">
+        <span>Mode</span>
+        <div class="count-buttons">
+          <button class="count-btn mode-btn" data-mode="turn">Turn-Based</button>
+          <button class="count-btn mode-btn active" data-mode="continuous">Continuous</button>
+        </div>
       </div>
       <div id="wind-row">
         <span>Wind</span>
@@ -54,16 +53,16 @@
         <div class="count-buttons">
           <button class="count-btn cpu-btn" data-count="1">1</button>
           <button class="count-btn cpu-btn" data-count="2">2</button>
-          <button class="count-btn cpu-btn" data-count="3">3</button>
+          <button class="count-btn cpu-btn active" data-count="3">3</button>
           <button class="count-btn cpu-btn" data-count="4">4</button>
-          <button class="count-btn cpu-btn active" data-count="5">5</button>
+          <button class="count-btn cpu-btn" data-count="5">5</button>
         </div>
       </div>
       <div id="terrain-row">
         <span>Terrain</span>
         <div class="count-buttons">
-          <button class="count-btn terrain-btn active" data-terrain="flat">Flat</button>
-          <button class="count-btn terrain-btn" data-terrain="hills">Gentle Hills</button>
+          <button class="count-btn terrain-btn" data-terrain="flat">Flat</button>
+          <button class="count-btn terrain-btn active" data-terrain="hills">Gentle Hills</button>
           <button class="count-btn terrain-btn" data-terrain="mountains">Mountainous</button>
         </div>
       </div>
