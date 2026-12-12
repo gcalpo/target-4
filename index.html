@@ -22,10 +22,7 @@
       <div class="hpbar"><div id="hp-player" class="hpfill"></div></div>
     </div>
     <div id="status">Your turn &mdash; aim with the sliders, then FIRE</div>
-    <div class="fighter">
-      <span class="name">CPU</span>
-      <div class="hpbar"><div id="hp-cpu" class="hpfill"></div></div>
-    </div>
+    <div id="cpus"></div>
   </header>
 
   <div id="stage">
@@ -36,9 +33,13 @@
     </div>
     <div id="mode-overlay">
       <div id="mode-title">Choose your mode</div>
-      <div class="mode-buttons">
-        <button class="mode-btn" id="btn-turn">Turn-Based</button>
-        <button class="mode-btn" id="btn-continuous">Continuous</button>
+      <div id="mode-toggle-row">
+        <span>Turn-Based</span>
+        <label class="wind-switch">
+          <input type="checkbox" id="mode-continuous">
+          <span class="slider-toggle"></span>
+        </label>
+        <span>Continuous</span>
       </div>
       <div id="wind-toggle-row">
         <span>Wind: steady</span>
@@ -48,6 +49,17 @@
         </label>
         <span>shifting</span>
       </div>
+      <div id="cpu-count-row">
+        <span>CPU players</span>
+        <div class="count-buttons">
+          <button class="count-btn active" data-count="1">1</button>
+          <button class="count-btn" data-count="2">2</button>
+          <button class="count-btn" data-count="3">3</button>
+          <button class="count-btn" data-count="4">4</button>
+          <button class="count-btn" data-count="5">5</button>
+        </div>
+      </div>
+      <button id="start-battle">Start Battle</button>
     </div>
   </div>
 

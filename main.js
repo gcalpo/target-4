@@ -15,9 +15,10 @@ const statusEl = document.getElementById('status');
 const overlay = document.getElementById('overlay');
 const modeOverlay = document.getElementById('mode-overlay');
 const overlayText = document.getElementById('overlay-text');
+const cpuSide = document.getElementById('cpus');
 const hpEls = {
   player: document.getElementById('hp-player'),
-  cpu: document.getElementById('hp-cpu'),
+  cpus: [],
 };
 const directionInput = document.getElementById('direction');
 const directionVal = document.getElementById('dir-val');
@@ -28,16 +29,20 @@ const velVal = document.getElementById('vel-val');
 const fireBtn = document.getElementById('fire');
 const restartBtn = document.getElementById('restart');
 const windToggle = document.getElementById('wind-variable');
+const modeContinuous = document.getElementById('mode-continuous');
 
 const TANK_RADIUS = 34;
+// Distinct turret colors for CPU 1..5 so players can tell them apart.
+const CPU_COLORS = [0xf56565, 0xfb923c, 0xa78bfa, 0x60a5fa, 0xf472b6];
 
 const S = {
   // menu | playerAim | inFlight | cpuTurn (turn mode) | continuous (continuous mode) | gameOver
   phase: 'menu',
   mode: null, // 'turn' | 'continuous'
-  player: { x: 0, z: 0, hp: 100, facing: 0 },
-  cpu: { x: 0, z: 0, hp: 100, facing: 0 },
-  // One live shot per shooter; continuous mode allows two in flight at once.
+  cpuCount: 1, // selected on the mode screen, 1–3
+  player: { x: 0, z: 0, hp: 100, facing: 0, name: 'You' },
+  cpus: [], // free-for-all: each CPU picks its own target
+  // One live shot per shooter; continuous mode allows one per shooter at once.
   shots: new Map(),
   wind: null, // { angle, strength } — strength kept hidden from the player
 };
@@ -78,20 +83,23 @@ function updateWind(dt) {
   if (w.angle < -Math.PI) w.angle += TWO_PI;
 }
 
-// Drop both tanks at random, but always on opposite sides of the field
-// (mirror images through the center), each already aimed at the other.
+// Drop all tanks evenly spaced around the field on a circle, each already
+// aimed at the field centre. With one CPU this reproduces the classic
+// mirror-image placement.
 function placeTanks() {
+  const n = S.cpus.length;
   const a = Math.random() * Math.PI * 2;
   const R = 520 + Math.random() * 120; // 520–640 units from center
   S.player.x = Math.cos(a) * R;
   S.player.z = Math.sin(a) * R;
-  S.cpu.x = -S.player.x;
-  S.cpu.z = -S.player.z;
-  S.player.facing = Math.atan2(
-    S.cpu.z - S.player.z,
-    S.cpu.x - S.player.x
-  );
-  S.cpu.facing = S.player.facing + Math.PI;
+  S.player.facing = Math.atan2(-S.player.z, -S.player.x);
+  for (let i = 0; i < n; i++) {
+    const ang = a + ((i + 1) * Math.PI * 2) / (n + 1);
+    const c = S.cpus[i];
+    c.x = Math.cos(ang) * R;
+    c.z = Math.sin(ang) * R;
+    c.facing = Math.atan2(-c.z, -c.x);
+  }
 }
 
 // Keep the direction slider in sync with the player's facing.
@@ -103,12 +111,62 @@ function syncDirectionSlider() {
   directionVal.textContent = deg + '\u00B0';
 }
 
+// CSS gradient matching a tank color (brightened second stop so the bars
+// keep the subtle two-tone look of the HUD).
+function tankGradient(hex) {
+  const r = (hex >> 16) & 255;
+  const g = (hex >> 8) & 255;
+  const b = hex & 255;
+  const lift = (v) => Math.round(v + (255 - v) * 0.35);
+  return `linear-gradient(90deg, rgb(${r}, ${g}, ${b}), rgb(${lift(r)}, ${lift(g)}, ${lift(b)}))`;
+}
+
+// Rebuild the CPU side of the HUD: one HP bar per CPU player, each tinted
+// with that CPU's tank color.
+function buildCpuHud(n) {
+  cpuSide.textContent = '';
+  hpEls.cpus = [];
+  for (let i = 0; i < n; i++) {
+    const row = document.createElement('div');
+    row.className = 'fighter';
+    const name = document.createElement('span');
+    name.className = 'name';
+    name.textContent = n === 1 ? 'CPU' : `CPU ${i + 1}`;
+    const bar = document.createElement('div');
+    bar.className = 'hpbar';
+    const fill = document.createElement('div');
+    fill.className = 'hpfill';
+    fill.style.background = tankGradient(CPU_COLORS[i % CPU_COLORS.length]);
+    bar.appendChild(fill);
+    row.append(name, bar);
+    cpuSide.appendChild(row);
+    hpEls.cpus.push(fill);
+  }
+}
+
+// Spawn a fresh set of CPU tank objects for a game.
+function makeCpus(n) {
+  S.cpus = [];
+  for (let i = 0; i < n; i++) {
+    S.cpus.push({
+      x: 0,
+      z: 0,
+      hp: 100,
+      facing: 0,
+      name: n === 1 ? 'CPU' : `CPU ${i + 1}`,
+    });
+  }
+}
+
+// Initial field behind the mode-select overlay: one default CPU.
+makeCpus(1);
+buildCpuHud(1);
 placeTanks();
 syncDirectionSlider();
 scene3d.addTank(S.player, S.player.x, S.player.z, 0x2dd4bf);
-scene3d.addTank(S.cpu, S.cpu.x, S.cpu.z, 0xf56565);
+S.cpus.forEach((c, i) => scene3d.addTank(c, c.x, c.z, CPU_COLORS[i % CPU_COLORS.length]));
 scene3d.setTankTransform(S.player);
-scene3d.setTankTransform(S.cpu);
+S.cpus.forEach((c) => scene3d.setTankTransform(c));
 
 function setStatus(txt) {
   statusEl.textContent = txt;
@@ -116,7 +174,9 @@ function setStatus(txt) {
 
 function updateHUD() {
   hpEls.player.style.width = Math.max(0, S.player.hp) + '%';
-  hpEls.cpu.style.width = Math.max(0, S.cpu.hp) + '%';
+  S.cpus.forEach((c, i) => {
+    if (hpEls.cpus[i]) hpEls.cpus[i].style.width = Math.max(0, c.hp) + '%';
+  });
 }
 
 // Direction slider: yaw the player's turret live, 0–359° in world
@@ -146,11 +206,9 @@ fireBtn.addEventListener('click', () => {
 restartBtn.addEventListener('click', showModeSelect);
 
 function fire(shooter, bearing, elevation, speed) {
-  const target = shooter === S.player ? S.cpu : S.player;
   audio.fire();
   S.shots.set(shooter, {
     proj: Physics.launch(shooter, bearing, elevation, speed),
-    target,
   });
   scene3d.setTrace(null, shooter);
   if (shooter === S.player) {
@@ -165,75 +223,144 @@ function directHit(p, t) {
   return d <= TANK_RADIUS && p.pos.y <= 45;
 }
 
+// Free-for-all: a shell can directly hit any living tank but its shooter.
+function findDirectHit(proj, shooter) {
+  for (const t of [S.player, ...S.cpus]) {
+    if (t === shooter || t.hp <= 0) continue;
+    if (directHit(proj, t)) return t;
+  }
+  return null;
+}
+
+// Free-for-all targeting: mostly aim at the nearest living foe, but with a
+// 30% chance to pick any living opponent instead.
+function pickTarget(shooter) {
+  const foes = [S.player, ...S.cpus].filter((t) => t !== shooter && t.hp > 0);
+  if (foes.length === 0) return null;
+  if (Math.random() < 0.7) {
+    let best = foes[0];
+    let bd = Infinity;
+    for (const t of foes) {
+      const d = Math.hypot(t.x - shooter.x, t.z - shooter.z);
+      if (d < bd) {
+        bd = d;
+        best = t;
+      }
+    }
+    return best;
+  }
+  return foes[(Math.random() * foes.length) | 0];
+}
+
+// Aim a CPU at its chosen target and orient its turret; returns the shot.
+function cpuAim(cpu) {
+  // Fallback to the field centre if no living foe remains (defensive).
+  const target = pickTarget(cpu) || { x: 0, z: 0 };
+  const shot = AI.computeShot(cpu, target, S.wind);
+  cpu.facing = shot.bearing;
+  scene3d.setTankTransform(cpu);
+  return shot;
+}
+
+function allCpusDead() {
+  return S.cpus.every((c) => c.hp <= 0);
+}
+
 function finishShot(shooter) {
-  const { proj, target } = S.shots.get(shooter);
+  const { proj } = S.shots.get(shooter);
   S.shots.delete(shooter);
   scene3d.setTrace(proj.points, shooter); // persistent trace of the shot
-  const dist = Physics.groundDist(proj, target);
 
-  if (directHit(proj, target)) {
+  const hitTank = findDirectHit(proj, shooter);
+  if (hitTank) {
     scene3d.explode(proj.pos.x, proj.pos.z, 4);
     audio.explosion(true);
-    target.hp = 0;
+    hitTank.hp = 0;
     updateHUD();
-    scene3d.removeTank(target);
-    if (shooter === S.player) {
-      setStatus('DIRECT HIT! CPU destroyed!');
-      endGame(true);
-    } else {
-      setStatus('The CPU scored a direct hit on you!');
+    scene3d.removeTank(hitTank);
+    if (hitTank === S.player) {
+      setStatus(`${shooter.name} scored a direct hit on you!`);
       endGame(false);
+    } else {
+      setStatus(
+        shooter === S.player
+          ? `DIRECT HIT! ${hitTank.name} destroyed!`
+          : `${shooter.name} destroyed ${hitTank.name} with a direct hit!`
+      );
+      if (allCpusDead()) {
+        endGame(true);
+      } else {
+        // The kill didn't end the game: the turn must still hand over
+        // (next CPU in the salvo, or back to the player).
+        continueTurnAfter(shooter);
+      }
     }
     return;
   }
 
-  const dmg = Physics.splashDamage(dist);
+  // Splash: every living tank except the shooter within the blast radius —
+  // including other CPUs (free-for-all friendly fire).
   scene3d.explode(proj.pos.x, proj.pos.z, 2);
-  if (dmg > 0) {
+  const foes = [S.player, ...S.cpus].filter(
+    (t) => t !== shooter && t.hp > 0
+  );
+  const hits = [];
+  for (const t of foes) {
+    const dmg = Physics.splashDamage(Physics.groundDist(proj, t));
+    if (dmg > 0) hits.push({ t, dmg });
+  }
+  if (hits.length > 0) {
     audio.explosion(false);
-    target.hp -= dmg;
+    for (const { t, dmg } of hits) {
+      t.hp = Math.max(0, t.hp - dmg);
+      if (t.hp === 0) scene3d.removeTank(t);
+    }
     updateHUD();
-    if (target.hp <= 0) {
-      scene3d.removeTank(target);
-      if (shooter === S.player) {
-        setStatus(`Splash damage: -${dmg}. CPU destroyed!`);
-        endGame(true);
-      } else {
-        setStatus(`Splash damage: -${dmg}. You were destroyed!`);
-        endGame(false);
-      }
+    const parts = hits.map(
+      ({ t, dmg }) => `-${dmg} ${t === S.player ? 'you' : t.name}`
+    );
+    const dead = hits.filter(({ t }) => t.hp === 0);
+    setStatus(
+      `Splash damage: ${parts.join(', ')}!` +
+        (dead.length ? ` ${dead.map(({ t }) => t.name).join(' and ')} destroyed!` : '')
+    );
+    if (S.player.hp <= 0) {
+      endGame(false);
       return;
     }
-    setStatus(
-      `Splash damage: -${dmg} to ${
-        shooter === S.player ? 'the CPU' : 'you'
-      }!`
-    );
-    // A non-fatal splash on the CPU still ends the player's turn in turn
-    // mode; in continuous mode it simply re-arms FIRE so the player can
-    // shoot again right away.
-    if (shooter === S.player) {
-      if (S.mode === 'turn') cpuTurn();
-      else fireBtn.disabled = false;
-    } else if (S.mode === 'turn') {
-      // The CPU's non-fatal splash on the player still ends the CPU's
-      // turn so control returns to the player.
-      nextPlayerTurn();
+    if (allCpusDead()) {
+      endGame(true);
+      return;
+    }
+    continueTurnAfter(shooter);
+    return;
+  }
+
+  audio.impact();
+  if (shooter === S.player) {
+    if (S.mode === 'turn') {
+      setStatus('Missed! CPU returning fire...');
+      beginCpuTurns();
+    } else {
+      fireBtn.disabled = false;
+      setStatus('Missed! You can fire again.');
     }
   } else {
-    audio.impact();
-    if (shooter === S.player) {
-      if (S.mode === 'turn') {
-        setStatus('Missed! CPU returning fire...');
-        cpuTurn();
-      } else {
-        fireBtn.disabled = false;
-        setStatus('Missed! You can fire again.');
-      }
-    } else {
-      setStatus('You dodged the shot!');
-      if (S.mode === 'turn') nextPlayerTurn();
-    }
+    // A CPU miss: in turn mode the salvo advances; continuous mode just
+    // keeps the auto-fire timer running.
+    if (S.mode === 'turn') continueTurnAfter(shooter);
+  }
+}
+
+// After a CPU shot resolves in turn mode, hand over to the next living CPU,
+// or back to the player if the salvo is exhausted.
+function continueTurnAfter(shooter) {
+  if (shooter === S.player) {
+    if (S.mode === 'turn') beginCpuTurns();
+    else fireBtn.disabled = false;
+  } else if (S.mode === 'turn') {
+    turnCpuIdx++;
+    runNextCpuTurn();
   }
 }
 
@@ -243,14 +370,31 @@ function nextPlayerTurn() {
   setStatus('Your turn \u2014 aim with the sliders, then FIRE');
 }
 
-function cpuTurn() {
+// Turn-mode CPU salvo: after the player fires, each living CPU takes a turn
+// in sequence, then control returns to the player.
+let turnCpuIdx = 0;
+
+function beginCpuTurns() {
   S.phase = 'cpuTurn';
-  const shot = AI.computeShot(S.cpu, S.player, S.wind);
-  S.cpu.facing = shot.bearing;
-  scene3d.setTankTransform(S.cpu);
+  turnCpuIdx = 0;
+  runNextCpuTurn();
+}
+
+function runNextCpuTurn() {
+  // Skip any CPUs already destroyed (e.g. by friendly-fire splash).
+  while (turnCpuIdx < S.cpus.length && S.cpus[turnCpuIdx].hp <= 0) {
+    turnCpuIdx++;
+  }
+  if (turnCpuIdx >= S.cpus.length) {
+    nextPlayerTurn();
+    return;
+  }
+  const cpu = S.cpus[turnCpuIdx];
+  setStatus(`${cpu.name} is aiming...`);
+  const shot = cpuAim(cpu);
   setTimeout(() => {
     if (S.phase !== 'cpuTurn') return;
-    fire(S.cpu, shot.bearing, shot.elevation, shot.speed);
+    fire(cpu, shot.bearing, shot.elevation, shot.speed);
   }, 900);
 }
 
@@ -269,18 +413,24 @@ function endGame(playerWon) {
   }, 700);
 }
 
-// CPU auto-fire cooldown for continuous mode.
+// CPU auto-fire cooldown for continuous mode: round-robin over living CPUs,
+// firing one idle CPU per tick so the pacing stays sane with 1–3 of them.
 let cpuTimer = null;
+let contIdx = 0;
 
 function scheduleCpuFire() {
   if (cpuTimer) clearTimeout(cpuTimer);
   cpuTimer = setTimeout(() => {
     if (S.phase !== 'continuous') return;
-    if (!S.shots.has(S.cpu)) {
-      const shot = AI.computeShot(S.cpu, S.player, S.wind);
-      S.cpu.facing = shot.bearing;
-      scene3d.setTankTransform(S.cpu);
-      fire(S.cpu, shot.bearing, shot.elevation, shot.speed);
+    const alive = S.cpus.filter((c) => c.hp > 0);
+    for (let k = 0; k < alive.length; k++) {
+      const cpu = alive[(contIdx + k) % alive.length];
+      if (!S.shots.has(cpu)) {
+        contIdx = (contIdx + k + 1) % alive.length;
+        const shot = cpuAim(cpu);
+        fire(cpu, shot.bearing, shot.elevation, shot.speed);
+        break;
+      }
     }
     if (S.phase === 'continuous') scheduleCpuFire();
   }, 2400 + Math.random() * 2200);
@@ -305,32 +455,35 @@ function startGame(mode) {
   modeOverlay.classList.add('hidden');
   newWind(windToggle.checked);
   S.player.hp = 100;
-  S.cpu.hp = 100;
+  // Rebuild the field for the selected number of CPU players. Tanks killed
+  // in a previous game are gone from the scene, so recreate them all.
+  scene3d.removeTank(S.player);
+  for (const c of S.cpus) scene3d.removeTank(c);
+  makeCpus(S.cpuCount);
+  buildCpuHud(S.cpuCount);
   placeTanks();
   syncDirectionSlider();
-  // A tank destroyed in a previous game was removed from the scene; rebuild
-  // it so fresh games always start with both tanks on the field.
-  if (!scene3d.tankMeshes.has(S.player)) {
-    scene3d.addTank(S.player, S.player.x, S.player.z, 0x2dd4bf);
-  } else {
-    scene3d.setTankTransform(S.player);
-  }
-  if (!scene3d.tankMeshes.has(S.cpu)) {
-    scene3d.addTank(S.cpu, S.cpu.x, S.cpu.z, 0xf56565);
-  } else {
-    scene3d.setTankTransform(S.cpu);
+  scene3d.addTank(S.player, S.player.x, S.player.z, 0x2dd4bf);
+  S.cpus.forEach((c, i) =>
+    scene3d.addTank(c, c.x, c.z, CPU_COLORS[i % CPU_COLORS.length])
+  );
+  scene3d.setTankTransform(S.player);
+  for (const c of S.cpus) {
+    scene3d.setTankTransform(c);
+    scene3d.setTrace(null, c);
   }
   scene3d.setTrace(null, S.player);
-  scene3d.setTrace(null, S.cpu);
   fireBtn.disabled = false;
   updateHUD();
+  const foeText =
+    S.cpuCount === 1 ? 'the CPU' : `${S.cpuCount} CPUs — free-for-all`;
   if (mode === 'continuous') {
     S.phase = 'continuous';
-    setStatus('Continuous mode — fire whenever you are!');
+    setStatus(`Continuous mode — fire whenever you are! vs ${foeText}`);
     scheduleCpuFire();
   } else {
     S.phase = 'playerAim';
-    setStatus('Turn-based — aim with the sliders, then FIRE');
+    setStatus(`Turn-based vs ${foeText} — aim with the sliders, then FIRE`);
   }
 }
 
@@ -354,11 +507,11 @@ function frame(ts) {
     );
   }
 
-  for (const shooter of [S.player, S.cpu]) {
+  for (const shooter of [S.player, ...S.cpus]) {
     const shot = S.shots.get(shooter);
     if (shot && !shot.proj.done) {
       Physics.step(shot.proj, dt, S.wind);
-      if (shot.proj.done || directHit(shot.proj, shot.target)) {
+      if (shot.proj.done || findDirectHit(shot.proj, shooter)) {
         finishShot(shooter);
       }
     }
@@ -376,12 +529,22 @@ window.addEventListener('resize', onResize);
 
 onResize();
 updateHUD();
-document
-  .getElementById('btn-turn')
-  .addEventListener('click', () => startGame('turn'));
-document
-  .getElementById('btn-continuous')
-  .addEventListener('click', () => startGame('continuous'));
+// The mode switch (unchecked = Turn-Based, checked = Continuous) plus the
+// CPU count picker all feed into one big Start Battle button.
+document.getElementById('start-battle').addEventListener('click', () => {
+  startGame(modeContinuous.checked ? 'continuous' : 'turn');
+});
+
+// CPU player count (1–5) picked on the mode screen.
+document.querySelectorAll('.count-btn').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('.count-btn').forEach((b) =>
+      b.classList.toggle('active', b === btn)
+    );
+    S.cpuCount = +btn.dataset.count;
+  });
+});
+
 showModeSelect();
 requestAnimationFrame(frame);
 // Debug handle for browser-side testing
