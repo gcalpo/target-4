@@ -71,7 +71,21 @@ body {
   transition: width 0.4s ease;
 }
 
-/* CPU side of the HUD: one row per CPU player (1–3). */
+/* Player side: a column mirroring the CPU side so the two bars are
+   exactly the same width — a fair fight. */
+#you-side {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 6px;
+}
+
+#you-side .name { font-size: 11px; }
+#you-side .hpbar { flex: none; height: 12px; }
+
+/* CPU side of the HUD: one row per CPU player (1–5). Takes the width the
+   ticker vacated; names sit above uniform full-width bars. */
 #cpus {
   flex: 1;
   display: flex;
@@ -80,14 +94,21 @@ body {
   gap: 6px;
 }
 
-#cpus .fighter { flex-direction: row-reverse; text-align: right; }
+#cpus .fighter {
+  flex-direction: column; /* label above the bar: uniform full-width bars */
+  align-items: stretch;
+  gap: 2px;
+  text-align: right;
+}
+#cpus .name { flex: none; font-size: 11px; }
+/* flex:1 on .hpbar would collapse the bar's height in the column layout;
+   pin it and let align-items:stretch give it the full row width. */
+#cpus .hpbar { flex: none; height: 12px; }
 
+/* Play-by-play ticker is off — its width goes to the CPU health bars.
+   setStatus() still writes to it, so it's trivial to bring back. */
 #status {
-  flex: 2;
-  text-align: center;
-  font-size: 14px;
-  color: var(--accent);
-  min-height: 20px;
+  display: none;
 }
 
 /* ---- Stage ---- */

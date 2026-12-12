@@ -157,6 +157,8 @@ export class Scene3D {
     });
     this.grid = this.makeGrid(this.heightFn);
     this.scene.add(this.grid);
+    // Re-seat the flagpole on the new terrain at the field centre.
+    if (this.flag) this.flag.position.y = this.heightFn ? this.heightFn(0, 0) : 0;
   }
 
   // --- tanks: static hull + independently rotating turret ---
@@ -233,41 +235,73 @@ export class Scene3D {
     entry.barrelPivot.rotation.z = THREE.MathUtils.degToRad(degrees);
   }
 
-  // Pale blue wind vane floating at the field centre: a single arrow
-  // pointing along the wind bearing, with its overall size scaling with
-  // wind strength. The numeric strength is never shown.
-  buildWindIndicator() {
+  // Wind flagpole at the field centre: a tall pole planted on the terrain
+  // with a solid white flag that points downwind, sags toward the pole when
+  // the air is calm, and flutters harder as the wind strengthens. The
+  // flag's hoist edge is affixed along the pole — it never detaches. The
+  // numeric strength is never shown — the flag is the tell.
+  buildFlagpole() {
+    const H = 220;
+    const FLAG_L = 95;
+    const FLAG_H = 55;
+    this.flagLen = FLAG_L;
+
     const g = new THREE.Group();
-    const mat = new THREE.MeshStandardMaterial({
-      color: 0xbfdbfe,
-      emissive: 0x3b82f6,
-      emissiveIntensity: 0.5,
-      transparent: true,
-      opacity: 0.8,
+    const poleMat = new THREE.MeshStandardMaterial({
+      color: 0xcbd5e1,
+      roughness: 0.55,
+      metalness: 0.35,
     });
-    const shaft = new THREE.Mesh(new THREE.CylinderGeometry(5, 5, 100, 12), mat);
-    shaft.rotation.z = Math.PI / 2;
-    shaft.position.x = 55;
-    const head = new THREE.Mesh(new THREE.ConeGeometry(16, 34, 16), mat);
-    head.rotation.z = -Math.PI / 2;
-    head.position.x = 120;
-    g.add(shaft, head);
-    g.position.set(0, 230, 0);
+    const pole = new THREE.Mesh(new THREE.CylinderGeometry(2.5, 4, H, 12), poleMat);
+    pole.position.y = H / 2;
+    pole.castShadow = true;
+    const finial = new THREE.Mesh(new THREE.SphereGeometry(5, 12, 10), poleMat);
+    finial.position.y = H;
+
+    const flagGeo = new THREE.PlaneGeometry(FLAG_L, FLAG_H, 24, 10);
+    flagGeo.translate(FLAG_L / 2, 0, 0); // hoist edge sits on the pole axis
+    const flagMat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      roughness: 0.75,
+      side: THREE.DoubleSide,
+    });
+    const flag = new THREE.Mesh(flagGeo, flagMat);
+    flag.castShadow = true;
+    flag.position.y = H - 8 - FLAG_H / 2; // top edge just below the finial
+    g.add(pole, finial, flag);
+
+    g.position.set(0, this.heightFn ? this.heightFn(0, 0) : 0, 0);
     this.scene.add(g);
-    this.windArrow = g;
+    this.flag = g;
+    this.flagGeo = flagGeo;
+    this.flagBase = Float32Array.from(flagGeo.attributes.position.array);
   }
 
-  // Drive the indicator each frame from the live wind state: arrow size
-  // tracks strength (25–80 → 0.7×–1.8×). In variable (shifting) mode the
-  // arrow also gently sways in step with the gusting wind; steady mode
-  // holds its rotation still.
+  // Drive the flag each frame from the live wind state: it yaws to point
+  // downwind; in calm air the fabric folds toward the pole and sags (the
+  // hoist edge stays affixed the whole way), and a traveling wave ripples
+  // along it harder in a gale. In variable (shifting) mode the drifting
+  // gust bearing already animates the yaw, so no extra sway is needed.
   setWindIndicator(angle, strength, variable = false, t = 0) {
-    if (!this.windArrow) this.buildWindIndicator();
+    if (!this.flag) this.buildFlagpole();
     const norm = Math.min(1, Math.max(0, (strength - 25) / 55));
-    const size = 0.7 + norm * 1.1;
-    this.windArrow.scale.setScalar(size);
-    this.windArrow.rotation.y = -angle;
-    this.windArrow.position.y = 230 + (variable ? Math.sin(t * 1.6) * 6 : 0);
+    this.flag.rotation.y = -angle;
+    const pos = this.flagGeo.attributes.position;
+    const hang = 1 - norm;
+    const xScale = 0.4 + 0.6 * norm; // folds in toward the pole when calm
+    const sag = hang * hang * 48; // heavy fabric droops at the free edge
+    const speed = 4 + norm * 6; // heavy fabric ripples more slowly
+    const amp = 1.5 + norm * 8;
+    for (let i = 0; i < pos.count; i++) {
+      const bx = this.flagBase[i * 3];
+      const by = this.flagBase[i * 3 + 1];
+      const u = bx / this.flagLen; // 0 at the pole → 1 at the free edge
+      const wave = Math.sin(u * 7 - t * speed + by * 0.05);
+      pos.setX(i, bx * xScale);
+      pos.setY(i, by - sag * u + wave * norm * 1.5 * u);
+      pos.setZ(i, wave * amp * u);
+    }
+    pos.needsUpdate = true;
   }
 
   // Raycast a pointer event onto the ground plane.
