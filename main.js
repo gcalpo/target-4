@@ -39,7 +39,7 @@ const S = {
   // menu | playerAim | inFlight | cpuTurn (turn mode) | continuous (continuous mode) | gameOver
   phase: 'menu',
   mode: null, // 'turn' | 'continuous'
-  cpuCount: 1, // selected on the mode screen, 1–3
+  cpuCount: 5, // selected on the mode screen, 1–5
   player: { x: 0, z: 0, hp: 100, facing: 0, name: 'You' },
   cpus: [], // free-for-all: each CPU picks its own target
   // One live shot per shooter; continuous mode allows one per shooter at once.
@@ -158,9 +158,10 @@ function makeCpus(n) {
   }
 }
 
-// Initial field behind the mode-select overlay: one default CPU.
-makeCpus(1);
-buildCpuHud(1);
+// Initial field behind the mode-select overlay: matches the on-screen
+// defaults (continuous, shifting wind, 5 CPUs).
+makeCpus(S.cpuCount);
+buildCpuHud(S.cpuCount);
 placeTanks();
 syncDirectionSlider();
 scene3d.addTank(S.player, S.player.x, S.player.z, 0x2dd4bf);
