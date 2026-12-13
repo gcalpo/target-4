@@ -31,6 +31,7 @@ const velInput = document.getElementById('velocity');
 const velVal = document.getElementById('vel-val');
 const fireBtn = document.getElementById('fire');
 const restartBtn = document.getElementById('restart');
+const rematchBtn = document.getElementById('rematch');
 
 const TANK_RADIUS = 34;
 // Distinct turret colors for CPU 1..5 so players can tell them apart.
@@ -230,6 +231,13 @@ fireBtn.addEventListener('click', () => {
 });
 
 restartBtn.addEventListener('click', showModeSelect);
+
+// Rematch: jump straight into a fresh game with the same battle options
+// (mode, terrain, CPU count, wind mode). Offered on both end screens.
+rematchBtn.addEventListener('click', () => {
+  overlay.classList.add('hidden');
+  startGame(S.mode);
+});
 
 function fire(shooter, bearing, elevation, speed) {
   audio.fire();
@@ -578,8 +586,8 @@ function frame(ts) {
 }
 
 function onResize() {
-  const w = stage.clientWidth;
-  scene3d.resize(w, Math.round(w * 0.75));
+  // The stage is the whole window; match the renderer to its real size.
+  scene3d.resize(stage.clientWidth, stage.clientHeight);
 }
 window.addEventListener('resize', onResize);
 

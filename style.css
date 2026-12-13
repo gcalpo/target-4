@@ -15,28 +15,40 @@ body {
   background: var(--bg);
   color: var(--text);
   font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
-  min-height: 100vh;
-  display: flex;
-  justify-content: center;
+  overflow: hidden;
 }
 
+/* Fullscreen shell: the game canvas fills the whole window and every UI
+   element floats over it. */
 #wrap {
-  width: min(820px, 96vw);
-  padding: 18px 0 28px;
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
+  position: fixed;
+  inset: 0;
 }
 
 /* ---- HUD ---- */
+/* Floats over the game at the top. pointer-events:none keeps it purely
+   informational so orbit-dragging and aiming clicks pass through it. */
 #hud {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  right: 12px;
+  z-index: 10;
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 16px;
-  background: var(--panel);
+  pointer-events: none;
+}
+
+/* The two HUD halves are translucent panels so the bars stay readable
+   over bright terrain. */
+#you-side,
+#cpus {
+  background: rgba(16, 24, 39, 0.72);
   border: 1px solid var(--line);
   border-radius: 10px;
-  padding: 10px 16px;
+  padding: 8px 12px;
+  backdrop-filter: blur(4px);
 }
 
 .fighter {
@@ -133,13 +145,11 @@ body {
 }
 
 /* ---- Stage ---- */
+/* The battlefield fills the entire window. */
 #stage {
-  position: relative;
-  border-radius: 10px;
+  position: absolute;
+  inset: 0;
   overflow: hidden;
-  border: 1px solid var(--line);
-  box-shadow: 0 10px 40px rgba(0, 0, 0, 0.5);
-  aspect-ratio: 4 / 3;
 }
 
 #game {
@@ -149,7 +159,9 @@ body {
   cursor: crosshair;
 }
 
+/* Victory/defeat and battle-options screens sit above the floating UI. */
 #overlay {
+  z-index: 20;
   position: absolute;
   inset: 0;
   background: rgba(7, 11, 20, 0.82);
@@ -175,6 +187,7 @@ body {
 
 /* ---- Mode select ---- */
 #mode-overlay {
+  z-index: 20;
   position: absolute;
   inset: 0;
   background: rgba(7, 11, 20, 0.82);
@@ -248,29 +261,62 @@ body {
   color: #1a1a1a;
 }
 
-#restart {
+/* End-screen buttons: Rematch (primary, defeat only) jumps straight into a
+   new game with the same options; the secondary button returns to Battle
+   Options. */
+.overlay-buttons {
+  display: flex;
+  gap: 14px;
+  flex-wrap: wrap;
+  justify-content: center;
+}
+
+#rematch {
   padding: 10px 26px;
   font-size: 16px;
-  font-weight: 700;
+  font-weight: 800;
+  letter-spacing: 1px;
   border: none;
   border-radius: 8px;
   background: var(--accent);
   color: #1a1a1a;
   cursor: pointer;
+  box-shadow: 0 0 18px rgba(251, 191, 36, 0.35);
 }
 
-#restart:hover { filter: brightness(1.1); }
+#rematch:hover { filter: brightness(1.1); }
+
+#restart {
+  padding: 10px 26px;
+  font-size: 16px;
+  font-weight: 700;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #1e293b;
+  color: var(--text);
+  cursor: pointer;
+}
+
+#restart:hover { filter: brightness(1.2); }
 
 /* ---- Controls ---- */
+/* Aiming panel floats over the game at the bottom centre. */
 #controls {
+  position: absolute;
+  bottom: 14px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 10;
+  width: min(720px, 92vw);
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 12px;
-  background: var(--panel);
+  gap: 10px;
+  background: rgba(16, 24, 39, 0.88);
   border: 1px solid var(--line);
-  border-radius: 10px;
-  padding: 12px 16px;
+  border-radius: 12px;
+  padding: 10px 16px;
+  backdrop-filter: blur(4px);
 }
 
 #controls .sliders {
