@@ -19,8 +19,8 @@ const audio = new AudioEngine();
 // unlocks the audio context.
 const splashOverlay = document.getElementById('splash-overlay');
 const openOptionsBtn = document.getElementById('open-options');
-// Splash mode: hide the HUD (via body class) and the above-tank cards so
-// the title screen shows nothing but the battlefield.
+// Splash mode: hide the HUD and the aiming controls (via body class) and the
+// above-tank cards so the title screen shows nothing but the battlefield.
 document.body.classList.add('splash-mode');
 function setCardsVisible(visible) {
   for (const entry of scene3d.tankMeshes.values()) {

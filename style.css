@@ -26,8 +26,11 @@ body {
 }
 
 /* ---- HUD ---- */
-/* Splash mode: the HUD stays out of the title screen's way entirely. */
+/* Splash mode: the title screen shows nothing but the battlefield, so the
+   HUD and the aiming controls stay hidden — they would otherwise show
+   through the splash's translucent backdrop. */
 body.splash-mode #hud { display: none; }
+body.splash-mode #controls { display: none; }
 
 /* Floats over the game at the top. pointer-events:none keeps it purely
    informational so orbit-dragging and aiming clicks pass through it. */
