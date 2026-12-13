@@ -73,6 +73,7 @@ export class Scene3D {
 
     this.tankMeshes = new Map();
     this.explosions = [];
+    this.wreckage = []; // tumbling debris thrown by destroyed tanks
     this.raycaster = new THREE.Raycaster();
     this._v2 = new THREE.Vector2();
   }
@@ -333,8 +334,19 @@ export class Scene3D {
   }
 
   // Remove a tank from the field entirely (once destroyed), freeing GPU
-  // memory. All tank mutators already tolerate missing entries.
+  // memory. All tank mutators already tolerate missing entries. A destroyed
+  // tank leaves no ballistic trail behind: its shell/trail/trace trio is
+  // dropped here too, so dead tanks stop drawing arcs on the field.
   removeTank(tank) {
+    const v = this.shotVisuals.get(tank);
+    if (v) {
+      for (const obj of [v.shell, v.trail, v.trace]) {
+        this.scene.remove(obj);
+        obj.geometry.dispose();
+        obj.material.dispose();
+      }
+      this.shotVisuals.delete(tank);
+    }
     const entry = this.tankMeshes.get(tank);
     if (!entry) return;
     this.scene.remove(entry.group);
@@ -480,14 +492,18 @@ export class Scene3D {
   }
 
   updateProjectile(shot, shooter) {
-    const v = shot && shooter ? this.shotVisual(shooter) : null;
-    if (!v || !shot.proj || shot.proj.done) {
+    if (!shot || !shot.proj || shot.proj.done) {
+      // Hide this shooter's shell/trail if its visuals already exist —
+      // peeking instead of building lazily, so a shot cleared out from
+      // under it (game over) can't leave a shell frozen mid-air.
+      const v = this.shotVisuals.get(shooter);
       if (v) {
         v.shell.visible = false;
         v.trail.visible = false;
       }
       return;
     }
+    const v = this.shotVisual(shooter);
     v.shell.visible = true;
     v.shell.position.copy(shot.proj.pos);
     if (shot.proj.points.length > 1) {
@@ -566,6 +582,81 @@ export class Scene3D {
     this.explosions.push({ group, flash, pts, vels, t: 0, life: 0.9, scale });
   }
 
+  // Wreckage burst for a destroyed tank: chunks in the tank's own turret
+  // color are flung outward with gravity and tumble as they fall to the
+  // ground. Fired alongside the classic fireball in main.js.
+  explodeTankWreckage(tank) {
+    const baseY = this.heightFn ? this.heightFn(tank.x, tank.z) : 0;
+    const group = new THREE.Group();
+    const bits = [];
+    const n = 22;
+    for (let i = 0; i < n; i++) {
+      const s = 6 + Math.random() * 8;
+      const mesh = new THREE.Mesh(
+        new THREE.BoxGeometry(s, s * (0.4 + Math.random() * 0.4), s * (0.5 + Math.random() * 0.6)),
+        new THREE.MeshStandardMaterial({ color: tank.colorHex, roughness: 0.7 })
+      );
+      mesh.position.set(
+        tank.x + (Math.random() - 0.5) * 24,
+        baseY + 14 + Math.random() * 22,
+        tank.z + (Math.random() - 0.5) * 24
+      );
+      const v = new THREE.Vector3(
+        Math.random() - 0.5,
+        Math.random() * 1.1 + 0.5,
+        Math.random() - 0.5
+      ).normalize().multiplyScalar(110 + Math.random() * 160);
+      group.add(mesh);
+      bits.push({
+        mesh,
+        vel: v,
+        spin: new THREE.Vector3(
+          Math.random() * 9 - 4.5,
+          Math.random() * 9 - 4.5,
+          Math.random() * 9 - 4.5
+        ),
+      });
+    }
+    this.scene.add(group);
+    this.wreckage.push({ group, bits, t: 0, life: 2.2 });
+  }
+
+  // Advance debris: ballistic fall with tumbling, rest on the terrain, and
+  // fade out over the last stretch of life.
+  updateWreckage(dt) {
+    for (let i = this.wreckage.length - 1; i >= 0; i--) {
+      const w = this.wreckage[i];
+      w.t += dt;
+      if (w.t >= w.life) {
+        this.scene.remove(w.group);
+        w.group.traverse((o) => {
+          if (o.geometry) o.geometry.dispose();
+          if (o.material) o.material.dispose();
+        });
+        this.wreckage.splice(i, 1);
+        continue;
+      }
+      const fadeStart = w.life - 0.7;
+      for (const b of w.bits) {
+        if (b.resting) continue;
+        b.vel.y -= 320 * dt;
+        b.mesh.position.addScaledVector(b.vel, dt);
+        b.mesh.rotation.x += b.spin.x * dt;
+        b.mesh.rotation.y += b.spin.y * dt;
+        b.mesh.rotation.z += b.spin.z * dt;
+        const gY = this.heightFn ? this.heightFn(b.mesh.position.x, b.mesh.position.z) : 0;
+        if (b.mesh.position.y <= gY) {
+          b.mesh.position.y = gY;
+          b.resting = true; // debris stays put where it lands
+        }
+        if (w.t > fadeStart) {
+          b.mesh.material.transparent = true;
+          b.mesh.material.opacity = Math.max(0, (w.life - w.t) / 0.7);
+        }
+      }
+    }
+  }
+
   resize(w, h) {
     this.renderer.setSize(w, h, false);
     this.camera.aspect = w / h;
@@ -574,6 +665,7 @@ export class Scene3D {
 
   render(dt) {
     this.controls.update();
+    this.updateWreckage(dt);
     for (let i = this.explosions.length - 1; i >= 0; i--) {
       const ex = this.explosions[i];
       ex.t += dt;

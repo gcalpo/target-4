@@ -84,7 +84,9 @@ const restartBtn = document.getElementById('restart');
 const rematchBtn = document.getElementById('rematch');
 
 const TANK_RADIUS = 34;
-// Distinct turret colors for CPU 1..7 so players can tell them apart.
+// Distinct turret colors for CPU 1..8 so players can tell them apart. The
+// 8th seat is demo-only (the total-8 cap hides it whenever humans are in
+// the field), so yellow never collides with a human color in play.
 const CPU_COLORS = [
   0xf56565, // red
   0xfb923c, // orange
@@ -93,6 +95,7 @@ const CPU_COLORS = [
   0xf472b6, // pink
   0xa3e635, // lime
   0x22d3ee, // cyan
+  0xfacc15, // yellow
 ];
 // Distinct turret colors for hot-seat human players 1..4. Player 1 keeps the
 // classic teal so the "YOU" bar and tank always match; the rest are hues the
@@ -120,8 +123,8 @@ const S = {
   phase: 'menu',
   mode: null, // 'turn' | 'continuous'
   humanCount: 1, // selected on the mode screen: 1–4 (1–2 in continuous)
-  cpuCount: 3, // selected on the mode screen, 1–7 — capped so humans + CPUs
-               // never exceed 8 (0 allowed with 2+ humans)
+  cpuCount: 3, // selected on the mode screen, 0–8 — capped so humans + CPUs
+               // never exceed 8 (demo fields up to 8; 0 allowed with 2+ humans)
   player: { x: 0, z: 0, hp: 100, facing: 0, name: 'You' }, // alias for humans[0]
   humans: [], // hot-seat keyboard players; humans[0] is "You"
   cpus: [], // free-for-all: each CPU picks its own target
@@ -742,6 +745,15 @@ function checkGameOver() {
   return false;
 }
 
+// Destroy a tank for good: cancel any shell it still has in flight (so its
+// trail can never be redrawn), throw a burst of debris in the tank's color,
+// and drop its mesh and ballistic visuals.
+function destroyTank(t) {
+  S.shots.delete(t);
+  scene3d.explodeTankWreckage(t);
+  scene3d.removeTank(t);
+}
+
 function finishShot(shooter) {
   const { proj } = S.shots.get(shooter);
   S.shots.delete(shooter);
@@ -760,7 +772,7 @@ function finishShot(shooter) {
     recordAttack(hitTank, shooter, 100);
     hitTank.hp = 0;
     updateHUD();
-    scene3d.removeTank(hitTank);
+    destroyTank(hitTank);
     if (hitTank.isHuman && hitTank === S.humans[0]) {
       setStatus(`${shooter.name} scored a direct hit on you!`);
     } else if (shooter.isHuman) {
@@ -791,7 +803,7 @@ function finishShot(shooter) {
     for (const { t, dmg } of hits) {
       recordAttack(t, shooter, dmg);
       t.hp = Math.max(0, t.hp - dmg);
-      if (t.hp === 0) scene3d.removeTank(t);
+      if (t.hp === 0) destroyTank(t);
     }
     updateHUD();
     const parts = hits.map(
@@ -1198,8 +1210,8 @@ function clampPickers() {
   });
 }
 
-// CPU player count (1–7) picked on the mode screen; refreshes the preview
-// field behind the overlay.
+// CPU player count (1–8; demo can field up to 8) picked on the mode screen;
+// refreshes the preview field behind the overlay.
 document.querySelectorAll('.cpu-btn').forEach((btn) => {
   btn.addEventListener('click', () => {
     document.querySelectorAll('.cpu-btn').forEach((b) =>
