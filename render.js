@@ -276,6 +276,7 @@ export class Scene3D {
       turret,
       barrelPivot,
       colorHex,
+      teamHex,
       card: { canvas, ctx: canvas.getContext('2d'), texture, sprite },
     });
     this.refreshCard(tank);
@@ -283,8 +284,9 @@ export class Scene3D {
   }
 
   // Redraw a tank's floating name/health card from its live state. The
-  // panel stays dark; the lifebar carries the tank's own color with the
-  // same two-tone gradient the HUD bars use (base → 35% brightened).
+  // panel stays dark; the lifebar carries the team color when teams are on
+  // (otherwise the tank's own color), with the same two-tone gradient the
+  // HUD bars use (base → 35% brightened).
   refreshCard(tank) {
     const entry = this.tankMeshes.get(tank);
     if (!entry || !entry.card) return;
@@ -293,7 +295,7 @@ export class Scene3D {
     const H = 88;
     const hp = Math.max(0, Math.round(tank.hp));
     const pct = Math.max(0, Math.min(100, tank.hp)) / 100;
-    const c = entry.colorHex;
+    const c = entry.teamHex ?? entry.colorHex;
     const r = (c >> 16) & 255;
     const g = (c >> 8) & 255;
     const b = c & 255;
@@ -314,7 +316,7 @@ export class Scene3D {
     ctx.fillText(tank.name || 'YOU', 18, 30);
     ctx.textAlign = 'right';
     ctx.fillText(String(hp), W - 18, 30);
-    // Lifebar: tank color, two-tone like the HUD
+    // Lifebar: team color (or seat color when teams are off), two-tone like the HUD
     roundedRect(ctx, 18, 52, W - 36, 18, 9);
     ctx.fillStyle = '#1e293b';
     ctx.fill();

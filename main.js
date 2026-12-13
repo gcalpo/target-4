@@ -118,8 +118,8 @@ const MAX_TOTAL_PLAYERS = 8;
 //   off    — free-for-all (the classic behavior)
 //   random — the roster is shuffled and split evenly into the two teams
 //   sides  — all humans are Team 1, all CPUs are Team 2
-// Team bodies are tinted with the team color; turrets, cards, and HUD
-// accents keep each tank's individual seat color.
+// Team bodies are tinted with the team color; turrets and HUD accents keep
+// each tank's individual seat color, but the card's HP bar follows the team.
 const TEAM_COLORS = [0x2dd4bf, 0xf87171]; // teal vs red hulls
 const TEAM_NAMES = ['TEAM 1', 'TEAM 2'];
 function teamsOn() {
@@ -1129,8 +1129,8 @@ function rebuildField(reveal) {
   // teams are off); placeTanks() has just drawn the split bearing.
   scene3d.setTeamLine(S.teamSplit);
   for (const t of roster()) {
-    // Hull wears the team color when teams are on; the turret and the card
-    // keep the tank's individual seat color either way.
+    // Hull wears the team color when teams are on; the turret keeps the tank's
+    // individual seat color either way, and the card's HP bar follows the team.
     const hullHex = teamsOn() ? TEAM_COLORS[t.team] : t.colorHex;
     scene3d.addTank(t, t.x, t.z, t.colorHex, hullHex);
     scene3d.setTankTransform(t);
