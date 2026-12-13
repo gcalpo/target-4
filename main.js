@@ -291,14 +291,11 @@ rematchBtn.addEventListener('click', () => {
 
 function fire(shooter, bearing, elevation, speed) {
   audio.fire();
+  const startY = S.heightFn(shooter.x, shooter.z) + 8;
   S.shots.set(shooter, {
-    proj: Physics.launch(
-      shooter,
-      bearing,
-      elevation,
-      speed,
-      S.heightFn(shooter.x, shooter.z) + 8
-    ),
+    proj: Physics.launch(shooter, bearing, elevation, speed, startY),
+    startY, // launch altitude — the whistle tracks height relative to this
+    voice: audio.bulletFlight(), // in-flight whistle, pitch follows altitude
   });
   scene3d.setTrace(null, shooter);
   if (shooter === S.player) {
@@ -355,7 +352,8 @@ function allCpusDead() {
 }
 
 function finishShot(shooter) {
-  const { proj } = S.shots.get(shooter);
+  const { proj, voice } = S.shots.get(shooter);
+  voice?.stop(); // silence the whistle as the shell lands
   S.shots.delete(shooter);
   scene3d.setTrace(proj.points, shooter); // persistent trace of the shot
 
@@ -490,6 +488,13 @@ function runNextCpuTurn() {
   }, 900);
 }
 
+// Stop any in-flight shell whistles before discarding live shots, so an
+// abandoned battle never leaves a voice humming.
+function clearShots() {
+  for (const shot of S.shots.values()) shot.voice?.stop();
+  S.shots.clear();
+}
+
 function endGame(playerWon) {
   S.phase = 'gameOver';
   updateTurnHighlight(); // no turn to mark once the battle is over
@@ -497,7 +502,7 @@ function endGame(playerWon) {
     clearTimeout(cpuTimer);
     cpuTimer = null;
   }
-  S.shots.clear();
+  clearShots();
   setTimeout(() => {
     overlayText.textContent = playerWon ? 'VICTORY!' : 'DEFEATED';
     overlayText.className = playerWon ? 'win' : 'lose';
@@ -538,7 +543,7 @@ function showModeSelect() {
     clearTimeout(cpuTimer);
     cpuTimer = null;
   }
-  S.shots.clear();
+  clearShots();
   fireBtn.disabled = true;
   overlay.classList.add('hidden');
   modeOverlay.classList.remove('hidden');
@@ -555,7 +560,7 @@ function exitToTitle() {
     clearTimeout(cpuTimer);
     cpuTimer = null;
   }
-  S.shots.clear();
+  clearShots();
   S.mode = null;
   S.phase = 'menu';
   overlay.classList.add('hidden');
@@ -662,6 +667,7 @@ function frame(ts) {
     const shot = S.shots.get(shooter);
     if (shot && !shot.proj.done) {
       Physics.step(shot.proj, dt, S.wind, S.heightFn);
+      shot.voice?.setAltitude(shot.proj.pos.y - shot.startY);
       if (shot.proj.done || findDirectHit(shot.proj, shooter)) {
         finishShot(shooter);
       }
