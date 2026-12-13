@@ -60,7 +60,6 @@ const modeOverlay = document.getElementById('mode-overlay');
 const overlayText = document.getElementById('overlay-text');
 const cpuSide = document.getElementById('cpus');
 const youSide = document.getElementById('you-side');
-const p1Name = document.getElementById('p1-name');
 // Key-legend pieces: the bottom-left panel morphs between the shared legend
 // and Player 1's in 2-human continuous mode; the bottom-right panel is
 // Player 2's; the aim readouts track each player's live values there.
@@ -71,8 +70,8 @@ const keyLegendP2 = document.getElementById('key-legend-p2');
 const aimReadoutP1 = document.getElementById('aim-readout-p1');
 const aimReadoutP2 = document.getElementById('aim-readout-p2');
 const hpEls = {
-  player: document.getElementById('hp-player'),
-  cpus: [],
+  humans: [], // one fill per human, parallel to S.humans (left panel)
+  cpus: [],   // one fill per CPU, parallel to S.cpus (right panel)
 };
 const directionInput = document.getElementById('direction');
 const directionVal = document.getElementById('dir-val');
@@ -106,13 +105,17 @@ const HUMAN_COLORS = [
 ];
 // Human-player ceiling per mode: Turn-Based seats up to 4, Continuous up to 2.
 const MAX_HUMANS = { turn: 4, continuous: 2 };
+// Total combatants (humans + CPUs) never exceeds 8: the CPU picker hides
+// options that would break the cap (e.g. 7 CPUs with 2 humans).
+const MAX_TOTAL_PLAYERS = 8;
 
 const S = {
   // menu | playerAim | inFlight | cpuTurn (turn mode) | continuous (continuous mode) | gameOver
   phase: 'menu',
   mode: null, // 'turn' | 'continuous'
   humanCount: 1, // selected on the mode screen: 1–4 (1–2 in continuous)
-  cpuCount: 3, // selected on the mode screen, 1–7 (0 allowed with 2+ humans)
+  cpuCount: 3, // selected on the mode screen, 1–7 — capped so humans + CPUs
+               // never exceed 8 (0 allowed with 2+ humans)
   player: { x: 0, z: 0, hp: 100, facing: 0, name: 'You' }, // alias for humans[0]
   humans: [], // hot-seat keyboard players; humans[0] is "You"
   cpus: [], // free-for-all: each CPU picks its own target
@@ -132,20 +135,6 @@ const S = {
 // Full combatant roster: humans first (Player 1 leading), then the CPUs.
 function roster() {
   return [...S.humans, ...S.cpus];
-}
-
-// The foes side of the HUD: every human except Player 1 (who owns the
-// you-side panel), followed by the CPUs.
-function foeRoster() {
-  return [...S.humans.slice(1), ...S.cpus];
-}
-
-// Human players share roster slots with CPUs: each extra human replaces one
-// CPU one-for-one, so picking more humans shrinks the CPU side. Choosing 0
-// CPUs explicitly (offered once 2+ humans are picked) yields a pure-human
-// battle.
-function cpuSlots() {
-  return Math.max(0, S.cpuCount - (S.humanCount - 1));
 }
 
 // New wind on every fresh game. mode: 'none' (dead calm — strength 0, the
@@ -232,27 +221,44 @@ function tankGradient(hex) {
   return `linear-gradient(90deg, rgb(${r}, ${g}, ${b}), rgb(${lift(r)}, ${lift(g)}, ${lift(b)}))`;
 }
 
-// Rebuild the foes side of the HUD: one HP bar per human beyond Player 1 and
-// per CPU, each tinted with that tank's color. CPU personality labels are only
-// revealed once a game actually starts (`reveal`), so the mode screen stays a
-// mystery.
-function buildFoeHud(reveal = false) {
-  const foes = foeRoster();
-  cpuSide.textContent = '';
-  hpEls.cpus = [];
-  foes.forEach((t, i) => {
+// Rebuild the HUD's two halves: the left panel holds every human player
+// (Player 1 first), the right panel the CPUs. Each row is a name above a
+// full-width HP bar tinted with that tank's color. CPU personality labels
+// are only revealed once a game actually starts (`reveal`), so the mode
+// screen stays a mystery.
+function buildHumanHud() {
+  youSide.textContent = '';
+  hpEls.humans = [];
+  S.humans.forEach((t, i) => {
     const row = document.createElement('div');
     row.className = 'fighter';
     const name = document.createElement('span');
     name.className = 'name';
-    if (t.isHuman) {
-      name.textContent = t.name;
-    } else {
-      const cpuNum = i - (S.humans.length - 1) + 1;
-      const suffix = reveal ? ` · ${t.personality.label}` : '';
-      name.textContent =
-        S.cpus.length === 1 ? `CPU${suffix}` : `CPU ${cpuNum}${suffix}`;
-    }
+    name.textContent =
+      i === 0 ? (S.humans.length > 1 ? 'PLAYER 1' : 'YOU') : t.name;
+    const bar = document.createElement('div');
+    bar.className = 'hpbar';
+    const fill = document.createElement('div');
+    fill.className = 'hpfill';
+    fill.style.background = tankGradient(t.colorHex);
+    bar.appendChild(fill);
+    row.append(name, bar);
+    youSide.appendChild(row);
+    hpEls.humans.push(fill);
+  });
+}
+
+function buildCpuHud(reveal = false) {
+  cpuSide.textContent = '';
+  hpEls.cpus = [];
+  S.cpus.forEach((t, i) => {
+    const row = document.createElement('div');
+    row.className = 'fighter';
+    const name = document.createElement('span');
+    name.className = 'name';
+    const suffix = reveal ? ` · ${t.personality.label}` : '';
+    name.textContent =
+      S.cpus.length === 1 ? `CPU${suffix}` : `CPU ${i + 1}${suffix}`;
     const bar = document.createElement('div');
     bar.className = 'hpbar';
     const fill = document.createElement('div');
@@ -263,8 +269,6 @@ function buildFoeHud(reveal = false) {
     cpuSide.appendChild(row);
     hpEls.cpus.push(fill);
   });
-  // Player 1's HUD name flips to "PLAYER 1" once hot-seat peers join.
-  p1Name.textContent = S.humans.length > 1 ? 'PLAYER 1' : 'YOU';
 }
 
 // Spawn a fresh set of human (hot-seat) tanks for a game. They carry per-tank
@@ -318,31 +322,32 @@ function setStatus(txt) {
 }
 
 function updateHUD() {
-  hpEls.player.style.width = Math.max(0, S.player.hp) + '%';
-  scene3d.refreshCard(S.player);
-  foeRoster().forEach((t, i) => {
+  S.humans.forEach((t, i) => {
+    if (hpEls.humans[i]) hpEls.humans[i].style.width = Math.max(0, t.hp) + '%';
+    scene3d.refreshCard(t);
+  });
+  S.cpus.forEach((t, i) => {
     if (hpEls.cpus[i]) hpEls.cpus[i].style.width = Math.max(0, t.hp) + '%';
     scene3d.refreshCard(t);
   });
 }
 
-// In turn mode, mark whose turn it is with a glow on the HUD: Player 1's
-// column while a human is aiming, the foe row of whoever is aiming/firing.
-// Every other phase (in flight, continuous, menu, game over) shows no
-// highlight.
+// In turn mode, mark whose turn it is with a glow on the HUD: the acting
+// tank's row in its own panel (humans on the left, CPUs on the right). Every
+// other phase (in flight, continuous, menu, game over) shows no highlight.
 function updateTurnHighlight() {
   const inTurn = S.mode === 'turn';
-  const foes = foeRoster();
-  youSide.classList.toggle(
-    'active-turn',
-    inTurn && S.phase === 'playerAim' && S.turnTank === S.humans[0]
-  );
+  const aiming = S.phase === 'playerAim' || S.phase === 'cpuTurn';
+  youSide.querySelectorAll('.fighter').forEach((row, i) => {
+    row.classList.toggle(
+      'active-turn',
+      inTurn && aiming && S.humans[i] === S.turnTank
+    );
+  });
   cpuSide.querySelectorAll('.fighter').forEach((row, i) => {
     row.classList.toggle(
       'active-turn',
-      inTurn &&
-        (S.phase === 'playerAim' || S.phase === 'cpuTurn') &&
-        foes[i] === S.turnTank
+      inTurn && aiming && S.cpus[i] === S.turnTank
     );
   });
 }
@@ -872,7 +877,8 @@ function showModeSelect() {
   fireBtn.disabled = true;
   overlay.classList.add('hidden');
   modeOverlay.classList.remove('hidden');
-  buildFoeHud(false); // hide personalities again on the menu
+  buildHumanHud();
+  buildCpuHud(false); // hide personalities again on the menu
   updateTurnHighlight(); // menu has no active turn
   setStatus('Pick a mode to start');
 }
@@ -912,8 +918,9 @@ function rebuildField(reveal) {
   S.heightFn = makeTerrain(S.terrainType);
   scene3d.setTerrain(S.heightFn);
   makeHumans(S.humanCount);
-  makeCpus(cpuSlots());
-  buildFoeHud(reveal);
+  makeCpus(S.cpuCount);
+  buildHumanHud();
+  buildCpuHud(reveal);
   placeTanks();
   for (const t of roster()) {
     scene3d.addTank(t, t.x, t.z, t.colorHex);
@@ -1057,8 +1064,10 @@ document.querySelectorAll('.mode-btn').forEach((btn) => {
 });
 
 // Human player count (1–4; 1–2 in continuous mode) picked on the mode
-// screen; refreshes the preview field behind the overlay. Extra humans
-// replace CPUs one-for-one, and 2+ humans unlock the CPU "0" option.
+// screen; refreshes the preview field behind the overlay. The CPU picker is
+// independent — its count is what you get — though options that would push
+// the total past 8 are hidden, and 2+ humans unlock the CPU "0" option for
+// a pure-human battle.
 document.querySelectorAll('.human-btn').forEach((btn) => {
   btn.addEventListener('click', () => {
     document.querySelectorAll('.human-btn').forEach((b) =>
@@ -1070,23 +1079,28 @@ document.querySelectorAll('.human-btn').forEach((btn) => {
   });
 });
 
-// Keep both count pickers legal for the chosen mode: continuous seats at
-// most 2 humans, and 0 CPUs is only offered — and only kept — with 2+
-// humans. Reflects the (possibly clamped) selections on the buttons.
+// Keep both count pickers legal: the total roster never exceeds
+// MAX_TOTAL_PLAYERS (so, e.g., the 7th CPU option is hidden with 2 humans),
+// continuous seats at most 2 humans, and 0 CPUs is only offered — and only
+// kept — with 2+ humans. Unavailable options are hidden, never disabled;
+// the (possibly clamped) selections are reflected on the buttons.
 function clampPickers() {
   const max = MAX_HUMANS[S.gameMode];
   if (S.humanCount > max) S.humanCount = max;
   if (S.cpuCount === 0 && S.humanCount < 2) S.cpuCount = 1;
+  const maxCpus = MAX_TOTAL_PLAYERS - S.humanCount;
+  if (S.cpuCount > maxCpus) S.cpuCount = maxCpus;
   document.querySelectorAll('.human-btn').forEach((b) => {
     const n = +b.dataset.count;
-    b.disabled = n > max;
+    b.classList.toggle('hidden', n > max);
     b.classList.toggle('active', n === S.humanCount);
   });
-  document
-    .querySelector('.cpu-btn.zero-btn')
-    .classList.toggle('hidden', S.humanCount < 2);
   document.querySelectorAll('.cpu-btn').forEach((b) => {
-    b.classList.toggle('active', +b.dataset.count === S.cpuCount);
+    const n = +b.dataset.count;
+    // The 0 option follows the 2+ humans rule; every option above the
+    // total-8 cap is hidden outright.
+    b.classList.toggle('hidden', n === 0 ? S.humanCount < 2 : n > maxCpus);
+    b.classList.toggle('active', n === S.cpuCount);
   });
 }
 

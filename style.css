@@ -112,8 +112,9 @@ body.in-game #hud { display: flex; }
   transition: width 0.4s ease;
 }
 
-/* Player side: a column mirroring the CPU side so the two bars are
-   exactly the same width — a fair fight. */
+/* Player side: the human players grouped on the left half — a column
+   mirroring the CPU side so the two panels' bars are exactly the same
+   width, one row per human (name above a full-width bar). */
 #you-side {
   flex: 1;
   display: flex;
@@ -122,6 +123,13 @@ body.in-game #hud { display: flex; }
   gap: 6px;
 }
 
+#you-side .fighter {
+  flex-direction: column; /* label above the bar, like the CPU rows */
+  align-items: stretch;
+  gap: 2px;
+  text-align: left;
+}
+#you-side .fighter .name { flex: none; }
 #you-side .name { font-size: 11px; }
 #you-side .hpbar { flex: none; height: 12px; }
 
@@ -366,10 +374,7 @@ body.in-game #hud { display: flex; }
   cursor: pointer;
 }
 
-.count-btn:hover:not(:disabled) { filter: brightness(1.2); }
-
-/* Pickers above a mode's ceiling (e.g. 3–4 humans in Continuous) gray out. */
-.count-btn:disabled { opacity: 0.35; cursor: default; }
+.count-btn:hover { filter: brightness(1.2); }
 
 .count-btn.active {
   background: var(--accent);
