@@ -596,7 +596,7 @@ function endGame(playerWon) {
   updateTurnHighlight(); // no turn to mark once the battle is over
   clearShots();
   setTimeout(() => {
-    overlayText.textContent = playerWon ? 'VICTORY!' : 'DEFEATED';
+    overlayText.textContent = playerWon ? 'VICTORY!' : 'YOU WERE DEFEATED';
     overlayText.className = playerWon ? 'win' : 'lose';
     overlay.classList.remove('hidden');
     if (playerWon) burst();

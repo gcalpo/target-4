@@ -1,11 +1,12 @@
 // confetti.js — lightweight victory confetti burst (no dependencies).
-// The canvas overlays the gameplay stage (#stage), so the celebration is
-// centered over the game window. It never blocks input.
+// The canvas overlays the gameplay stage (#stage) above the victory/defeat
+// overlay (z-index 25 > 20), so the celebration stays bright and in the
+// foreground on the win screen. It never blocks input.
 
 const COLORS = ['#34d399', '#4fd1c5', '#fbbf24', '#fb923c', '#f56565', '#60a5fa', '#e2e8f0'];
 const GRAVITY = 900;      // px/s²
 const DRAG = 0.995;       // per-frame velocity damping
-const LIFE_MS = 3500;     // particle lifetime
+const LIFE_MS = 4200;     // particle lifetime
 
 let stage = null;
 let canvas = null;
@@ -19,7 +20,7 @@ function ensureCanvas() {
   stage = document.getElementById('stage');
   canvas = document.createElement('canvas');
   canvas.style.cssText =
-    'position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:5;';
+    'position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:25;';
   stage.appendChild(canvas);
   ctx = canvas.getContext('2d');
 }
@@ -34,32 +35,21 @@ function resize() {
 function spawn() {
   const w = stage.clientWidth;
   const h = stage.clientHeight;
+  // Two side cannons at the vertical middle of the screen edges: pieces arc
+  // up past the top of the screen, then cascade down to the bottom. Launch
+  // speed scales with screen height so the arc always clears the top.
   for (let i = 0; i < 180; i++) {
     const fromLeft = i % 2 === 0;
+    const rise = h * 0.55 + Math.random() * h * 0.25;
     particles.push({
-      // Two side cannons angled inward, near the bottom corners.
-      x: fromLeft ? w * 0.1 + Math.random() * w * 0.1 : w * 0.9 - Math.random() * w * 0.1,
-      y: h * (0.55 + Math.random() * 0.2),
-      vx: (fromLeft ? 1 : -1) * (250 + Math.random() * 450),
-      vy: -(500 + Math.random() * 450),
+      x: fromLeft
+        ? w * 0.03 + Math.random() * w * 0.05
+        : w * 0.97 - Math.random() * w * 0.05,
+      y: h * (0.45 + Math.random() * 0.1),
+      vx: (fromLeft ? 1 : -1) * (120 + Math.random() * 380),
+      // 1.15 boost covers the losses to air drag so the arc reaches the top.
+      vy: -Math.sqrt(2 * GRAVITY * rise) * 1.15,
       w: 6 + Math.random() * 6,
-      h: 4 + Math.random() * 4,
-      rot: Math.random() * Math.PI * 2,
-      vrot: (Math.random() - 0.5) * 10,
-      color: COLORS[(Math.random() * COLORS.length) | 0],
-      born: performance.now(),
-    });
-  }
-  // A handful of center burst pieces.
-  for (let i = 0; i < 30; i++) {
-    const a = Math.random() * Math.PI * 2;
-    const sp = 200 + Math.random() * 350;
-    particles.push({
-      x: w * 0.5,
-      y: h * 0.4,
-      vx: Math.cos(a) * sp,
-      vy: Math.sin(a) * sp - 300,
-      w: 5 + Math.random() * 5,
       h: 4 + Math.random() * 4,
       rot: Math.random() * Math.PI * 2,
       vrot: (Math.random() - 0.5) * 10,
@@ -84,6 +74,8 @@ function frame(now) {
     p.x += p.vx * dt;
     p.y += p.vy * dt;
     p.rot += p.vrot * dt;
+    // Cull pieces that have cascaded past the bottom edge.
+    if (p.y > stage.clientHeight + 30) continue;
     // Fade out over the last second of life.
     const alpha = age > LIFE_MS - 1000 ? (LIFE_MS - age) / 1000 : 1;
     ctx.save();
