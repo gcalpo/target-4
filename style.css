@@ -171,6 +171,18 @@ body.in-game #hud { display: flex; }
 .active-turn .name {
   color: var(--accent);
 }
+
+/* Team header above each team's HUD rows (teams mode only): the team name
+   in the team's own color, tucked against the panel edge its rows align to. */
+.team-header {
+  flex: none;
+  font-weight: 800;
+  font-size: 12px;
+  letter-spacing: 2px;
+  text-transform: uppercase;
+}
+#you-side .team-header { text-align: left; }
+#cpus .team-header { text-align: right; }
 @keyframes turnPulse {
   0%,
   100% {
@@ -326,13 +338,14 @@ body.in-game #hud { display: flex; }
 }
 
 /* Option rows on the battle-options screen (mode, human count, CPU count,
-   wind, terrain). Every row is the same fixed width and centred by the
+   teams, wind, terrain). Every row is the same fixed width and centred by the
    overlay, so the label column and the option column line up on the same
    imaginary vertical line down the whole screen. */
 #wind-row,
 #mode-row,
 #human-count-row,
 #cpu-count-row,
+#teams-row,
 #map-size-row,
 #placement-row,
 #terrain-row {
@@ -353,6 +366,7 @@ body.in-game #hud { display: flex; }
 #mode-row > span,
 #human-count-row > span,
 #cpu-count-row > span,
+#teams-row > span,
 #map-size-row > span,
 #placement-row > span,
 #terrain-row > span {

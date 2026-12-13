@@ -203,17 +203,23 @@ export class Scene3D {
   }
 
   // --- tanks: static hull + independently rotating turret ---
-  makeTank(colorHex) {
+  // The hull wears the team color (or the seat color when teams are off);
+  // the turret carries the tank's individual seat color; the barrel and
+  // tracks stay black.
+  makeTank(individualColor, teamColor) {
     const g = new THREE.Group();          // whole tank, placed on the field
     const hullGroup = new THREE.Group();  // hull + tracks (never rotates)
     const turretPivot = new THREE.Group(); // aims independently
 
-    const mat = new THREE.MeshStandardMaterial({
-      color: colorHex, roughness: 0.55, metalness: 0.35,
+    const teamMat = new THREE.MeshStandardMaterial({
+      color: teamColor, roughness: 0.55, metalness: 0.35,
+    });
+    const seatMat = new THREE.MeshStandardMaterial({
+      color: individualColor, roughness: 0.55, metalness: 0.35,
     });
     const dark = new THREE.MeshStandardMaterial({ color: 0x1f2937, roughness: 0.9 });
 
-    const hull = new THREE.Mesh(new THREE.BoxGeometry(58, 16, 40), mat);
+    const hull = new THREE.Mesh(new THREE.BoxGeometry(58, 16, 40), teamMat);
     hull.position.y = 14;
     const trackGeo = new THREE.BoxGeometry(64, 12, 14);
     const t1 = new THREE.Mesh(trackGeo, dark);
@@ -222,7 +228,7 @@ export class Scene3D {
     t2.position.set(0, 7, -22);
 
     // Turret sits on top of the hull; everything inside rotates together.
-    const turret = new THREE.Mesh(new THREE.CylinderGeometry(15, 17, 12, 24), mat);
+    const turret = new THREE.Mesh(new THREE.CylinderGeometry(15, 17, 12, 24), seatMat);
     turret.position.y = 3;
     // Barrel lives in its own pivot so elevation (pitch) can be driven
     // independently of the hull/turret yaw, in near real-time.
@@ -240,8 +246,8 @@ export class Scene3D {
     return { group: g, turret: turretPivot, barrelPivot };
   }
 
-  addTank(tank, x, z, colorHex) {
-    const { group, turret, barrelPivot } = this.makeTank(colorHex);
+  addTank(tank, x, z, colorHex, teamHex = colorHex) {
+    const { group, turret, barrelPivot } = this.makeTank(colorHex, teamHex);
     group.position.set(x, 0, z);
     this.scene.add(group);
 

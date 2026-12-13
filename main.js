@@ -70,8 +70,8 @@ const keyLegendP2 = document.getElementById('key-legend-p2');
 const aimReadoutP1 = document.getElementById('aim-readout-p1');
 const aimReadoutP2 = document.getElementById('aim-readout-p2');
 const hpEls = {
-  humans: [], // one fill per human, parallel to S.humans (left panel)
-  cpus: [],   // one fill per CPU, parallel to S.cpus (right panel)
+  // tank → its HP-bar fill element, across whichever panels are showing
+  fill: new Map(),
 };
 const directionInput = document.getElementById('direction');
 const directionVal = document.getElementById('dir-val');
@@ -113,6 +113,24 @@ const MAX_HUMANS = { turn: 4, continuous: 2, demo: 0 };
 // options that would break the cap (e.g. 7 CPUs with 2 humans).
 const MAX_TOTAL_PLAYERS = 8;
 
+// Teams (Battle Options → Teams): when on, the roster splits into two
+// teams that cannot damage each other and fight to wipe the other side out.
+//   off    — free-for-all (the classic behavior)
+//   random — the roster is shuffled and split evenly into the two teams
+//   sides  — all humans are Team 1, all CPUs are Team 2
+// Team bodies are tinted with the team color; turrets, cards, and HUD
+// accents keep each tank's individual seat color.
+const TEAM_COLORS = [0x2dd4bf, 0xf87171]; // teal vs red hulls
+const TEAM_NAMES = ['TEAM 1', 'TEAM 2'];
+function teamsOn() {
+  return S.teamsMode !== 'off';
+}
+// True when `a` and `b` may fire at each other: free-for-all when teams are
+// off, enemy-team-only when teams are on.
+function isFoe(a, b) {
+  return !teamsOn() || a.team !== b.team;
+}
+
 // Map size presets (linear scale): medium is 50% bigger than small, large
 // 50% bigger than medium. Tanks, gravity, projectile speeds, splash radii,
 // and terrain hill sizes stay fixed — only the battlefield extent grows.
@@ -125,6 +143,7 @@ const S = {
   humanCount: 1, // selected on the mode screen: 1–4 (1–2 in continuous)
   cpuCount: 3, // selected on the mode screen, 0–8 — capped so humans + CPUs
                // never exceed 8 (demo fields up to 8; 0 allowed with 2+ humans)
+  teamsMode: 'off', // picked on the mode screen: off | random | sides
   player: { x: 0, z: 0, hp: 100, facing: 0, name: 'You' }, // alias for humans[0]
   humans: [], // hot-seat keyboard players; humans[0] is "You"
   cpus: [], // free-for-all: each CPU picks its own target
@@ -186,19 +205,58 @@ function updateWind(dt) {
   if (w.angle < -Math.PI) w.angle += TWO_PI;
 }
 
+// Split the roster into the two teams per the Teams setting. Runs before
+// placement so Perimeter can seat each team in its own arc. 'sides' is only
+// kept when both humans and CPUs are present (clampPickers falls back to
+// 'random' otherwise), so neither team can be empty.
+function assignTeams() {
+  const tanks = roster();
+  for (const t of tanks) t.team = null;
+  if (!teamsOn()) return;
+  if (S.teamsMode === 'sides') {
+    for (const h of S.humans) h.team = 0;
+    for (const c of S.cpus) c.team = 1;
+    return;
+  }
+  // Random: shuffle the roster, then deal it out — Team 1 takes the extra
+  // seat when the roster is odd.
+  const order = [...tanks];
+  for (let i = order.length - 1; i > 0; i--) {
+    const j = (Math.random() * (i + 1)) | 0;
+    [order[i], order[j]] = [order[j], order[i]];
+  }
+  const half = Math.ceil(order.length / 2);
+  order.forEach((t, i) => {
+    t.team = i < half ? 0 : 1;
+  });
+}
+
 // Drop the tanks onto the field for the chosen placement pattern, each
 // already aimed at the field centre. Works for any roster size (humans +
 // CPUs) and any map size:
-//   perimeter — evenly spaced around one circle (the classic layout)
+//   perimeter — evenly spaced around one circle (the classic layout); with
+//               teams on, each team seats in its own half-circle arc,
+//               opposite the other team
 //   random    — area-uniform random points, possibly clumpy
 //   scatter   — random points that keep a minimum spacing between tanks
 function placeTanks() {
   const tanks = roster();
   const s = MAP_SCALES[S.mapSize];
   if (S.placement === 'perimeter') {
-    const n = tanks.length;
-    const a = Math.random() * Math.PI * 2;
     const R = (520 + Math.random() * 120) * s; // 520–640 units, scaled
+    const a = Math.random() * Math.PI * 2;
+    if (teamsOn()) {
+      for (const team of [0, 1]) {
+        const members = tanks.filter((t) => t.team === team);
+        const base = a + team * Math.PI; // each team owns a half-circle
+        members.forEach((t, i) => {
+          const ang = base + ((i + 0.5) * Math.PI) / members.length;
+          seatTank(t, Math.cos(ang) * R, Math.sin(ang) * R);
+        });
+      }
+      return;
+    }
+    const n = tanks.length;
     for (let i = 0; i < n; i++) {
       const ang = a + (i * Math.PI * 2) / n;
       seatTank(tanks[i], Math.cos(ang) * R, Math.sin(ang) * R);
@@ -278,53 +336,63 @@ function tankGradient(hex) {
   return `linear-gradient(90deg, rgb(${r}, ${g}, ${b}), rgb(${lift(r)}, ${lift(g)}, ${lift(b)}))`;
 }
 
-// Rebuild the HUD's two halves: the left panel holds every human player
-// (Player 1 first), the right panel the CPUs. Each row is a name above a
-// full-width HP bar tinted with that tank's color. CPU personality labels
-// are only revealed once a game actually starts (`reveal`), so the mode
-// screen stays a mystery.
-function buildHumanHud() {
-  youSide.textContent = '';
-  hpEls.humans = [];
-  S.humans.forEach((t, i) => {
-    const row = document.createElement('div');
-    row.className = 'fighter';
-    const name = document.createElement('span');
-    name.className = 'name';
-    name.textContent =
-      i === 0 ? (S.humans.length > 1 ? 'PLAYER 1' : 'YOU') : t.name;
-    const bar = document.createElement('div');
-    bar.className = 'hpbar';
-    const fill = document.createElement('div');
-    fill.className = 'hpfill';
-    fill.style.background = tankGradient(t.colorHex);
-    bar.appendChild(fill);
-    row.append(name, bar);
-    youSide.appendChild(row);
-    hpEls.humans.push(fill);
-  });
+// Rebuild the HUD. Teams off: the classic two panels — humans left (Player 1
+// first), CPUs right. Teams on: one panel per team under a team header, rows
+// tinted with the team color. Each row keeps a reference to its tank so the
+// turn glow can find it wherever it lives. CPU personality labels are only
+// revealed once a game actually starts (`reveal`), so the mode screen stays
+// a mystery.
+function fighterLabel(t, reveal) {
+  if (t.isHuman) {
+    return t === S.humans[0]
+      ? S.humans.length > 1
+        ? 'PLAYER 1'
+        : 'YOU'
+      : t.name;
+  }
+  return reveal ? `${t.name} \u00B7 ${t.personality.label}` : t.name;
 }
 
-function buildCpuHud(reveal = false) {
+function addFighterRow(panel, t, barHex, reveal) {
+  const row = document.createElement('div');
+  row.className = 'fighter';
+  row.__tank = t;
+  const name = document.createElement('span');
+  name.className = 'name';
+  name.textContent = fighterLabel(t, reveal);
+  const bar = document.createElement('div');
+  bar.className = 'hpbar';
+  const fill = document.createElement('div');
+  fill.className = 'hpfill';
+  fill.style.background = tankGradient(barHex);
+  bar.appendChild(fill);
+  row.append(name, bar);
+  panel.appendChild(row);
+  hpEls.fill.set(t, fill);
+}
+
+function teamCss(hex) {
+  return '#' + hex.toString(16).padStart(6, '0');
+}
+
+function buildHud(reveal) {
+  hpEls.fill = new Map();
+  youSide.textContent = '';
   cpuSide.textContent = '';
-  hpEls.cpus = [];
-  S.cpus.forEach((t, i) => {
-    const row = document.createElement('div');
-    row.className = 'fighter';
-    const name = document.createElement('span');
-    name.className = 'name';
-    const suffix = reveal ? ` · ${t.personality.label}` : '';
-    name.textContent =
-      S.cpus.length === 1 ? `CPU${suffix}` : `CPU ${i + 1}${suffix}`;
-    const bar = document.createElement('div');
-    bar.className = 'hpbar';
-    const fill = document.createElement('div');
-    fill.className = 'hpfill';
-    fill.style.background = tankGradient(t.colorHex);
-    bar.appendChild(fill);
-    row.append(name, bar);
-    cpuSide.appendChild(row);
-    hpEls.cpus.push(fill);
+  if (!teamsOn()) {
+    S.humans.forEach((t) => addFighterRow(youSide, t, t.colorHex, reveal));
+    S.cpus.forEach((t) => addFighterRow(cpuSide, t, t.colorHex, reveal));
+    return;
+  }
+  [youSide, cpuSide].forEach((panel, team) => {
+    const header = document.createElement('div');
+    header.className = 'team-header';
+    header.textContent = TEAM_NAMES[team];
+    header.style.color = teamCss(TEAM_COLORS[team]);
+    panel.appendChild(header);
+    for (const t of roster()) {
+      if (t.team === team) addFighterRow(panel, t, TEAM_COLORS[team], reveal);
+    }
   });
 }
 
@@ -379,14 +447,11 @@ function setStatus(txt) {
 }
 
 function updateHUD() {
-  S.humans.forEach((t, i) => {
-    if (hpEls.humans[i]) hpEls.humans[i].style.width = Math.max(0, t.hp) + '%';
+  for (const t of roster()) {
+    const fill = hpEls.fill.get(t);
+    if (fill) fill.style.width = Math.max(0, t.hp) + '%';
     scene3d.refreshCard(t);
-  });
-  S.cpus.forEach((t, i) => {
-    if (hpEls.cpus[i]) hpEls.cpus[i].style.width = Math.max(0, t.hp) + '%';
-    scene3d.refreshCard(t);
-  });
+  }
 }
 
 // In turn mode, mark whose turn it is with a glow on the HUD: the acting
@@ -395,18 +460,14 @@ function updateHUD() {
 function updateTurnHighlight() {
   const inTurn = S.mode === 'turn';
   const aiming = S.phase === 'playerAim' || S.phase === 'cpuTurn';
-  youSide.querySelectorAll('.fighter').forEach((row, i) => {
-    row.classList.toggle(
-      'active-turn',
-      inTurn && aiming && S.humans[i] === S.turnTank
-    );
-  });
-  cpuSide.querySelectorAll('.fighter').forEach((row, i) => {
-    row.classList.toggle(
-      'active-turn',
-      inTurn && aiming && S.cpus[i] === S.turnTank
-    );
-  });
+  for (const panel of [youSide, cpuSide]) {
+    panel.querySelectorAll('.fighter').forEach((row) => {
+      row.classList.toggle(
+        'active-turn',
+        inTurn && aiming && row.__tank === S.turnTank
+      );
+    });
+  }
 }
 
 // Aim setters: single source of truth shared by the sliders, the keyboard,
@@ -677,10 +738,11 @@ function directHit(p, t) {
   return d <= TANK_RADIUS && p.pos.y <= gy + 45;
 }
 
-// Free-for-all: a shell can directly hit any living tank but its shooter.
+// Free-for-all (teams off): a shell can directly hit any living tank but
+// its shooter. Teams on: enemy team only — allies are immune.
 function findDirectHit(proj, shooter) {
   for (const t of roster()) {
-    if (t === shooter || t.hp <= 0) continue;
+    if (t === shooter || t.hp <= 0 || !isFoe(shooter, t)) continue;
     if (directHit(proj, t)) return t;
   }
   return null;
@@ -694,9 +756,13 @@ function recordAttack(victim, from, dmg) {
   S.attacks.set(victim, log);
 }
 
-// Aim a CPU at its personality-chosen target and orient its turret.
+// Aim a CPU at its personality-chosen target and orient its turret. Only
+// enemies count as foes when teams are on, so no personality ever targets
+// (or retaliates against) a teammate.
 function cpuAim(cpu) {
-  const foes = roster().filter((t) => t !== cpu && t.hp > 0);
+  const foes = roster().filter(
+    (t) => t !== cpu && t.hp > 0 && isFoe(cpu, t)
+  );
   // Defensive fallback: aim at the field centre if no living foe remains.
   const target =
     (foes.length ? cpu.personality.pick(foes, cpu, S) : null) || { x: 0, z: 0 };
@@ -710,12 +776,30 @@ function allCpusDead() {
   return S.cpus.every((c) => c.hp <= 0);
 }
 
-// Battle ends when one side is wiped out: every human destroyed, or every CPU
-// destroyed (a pure-human battle with 0 CPUs ends when one human remains).
-// A demo has no humans at all: it ends when one CPU is left standing.
-// `winnerTank` names the winning tank for the end screen (null = the human
-// team, or Player 1). Returns true when the game has ended.
+// Battle ends when one side is wiped out. Teams on: the battle ends when one
+// TEAM is destroyed — the winning team's label names the end screen when no
+// single champion can be named. Otherwise: every human destroyed, or every
+// CPU destroyed (a pure-human battle with 0 CPUs ends when one human
+// remains). A demo has no humans at all: it ends when one CPU is left
+// standing. `winnerTank` names the winning human champion for the end screen
+// (null = the human team won, or Player 1). Returns true when the game has
+// ended.
 function checkGameOver() {
+  if (teamsOn()) {
+    const alive = roster().filter((t) => t.hp > 0);
+    const team0Alive = alive.some((t) => t.team === 0);
+    const team1Alive = alive.some((t) => t.team === 1);
+    if (team0Alive && team1Alive) return false;
+    const winner = team0Alive ? 0 : 1;
+    // A human champion to name: a living human on the winning team.
+    const champion =
+      alive.find((t) => t.isHuman && t.team === winner) || null;
+    // "You won" when the winning team contains any human at all (a human
+    // seat may already be destroyed — the team still counts as yours).
+    const hasHuman = roster().some((t) => t.isHuman && t.team === winner);
+    endGame(hasHuman, champion, TEAM_NAMES[winner]);
+    return true;
+  }
   const humansAlive = S.humans.filter((h) => h.hp > 0);
   if (S.humans.length === 0) {
     // Demo: last CPU standing wins (null if they annihilated each other).
@@ -789,10 +873,12 @@ function finishShot(shooter) {
     return;
   }
 
-  // Splash: every living tank except the shooter within the blast radius —
-  // including other humans and CPUs (free-for-all friendly fire).
+  // Splash: every living enemy tank within the blast radius — teammates are
+  // immune when teams are on, so a shell never hurts its own side.
   scene3d.explode(proj.pos.x, proj.pos.z, 2);
-  const foes = roster().filter((t) => t !== shooter && t.hp > 0);
+  const foes = roster().filter(
+    (t) => t !== shooter && t.hp > 0 && isFoe(shooter, t)
+  );
   const hits = [];
   for (const t of foes) {
     const dmg = Physics.splashDamage(Physics.groundDist(proj, t));
@@ -892,9 +978,10 @@ function clearShots() {
 }
 
 // End the battle. `playerWon` picks the win/lose styling; `winnerTank` names
-// a human champion when the last tank standing is not Player 1 (null = the
-// human team won, or Player 1 won).
-function endGame(playerWon, winnerTank = null) {
+// a human champion when the last tank standing is not Player 1; `winnerTeam`
+// names the winning team for team battles with no champion to name (e.g. a
+// CPU-only demo). Nulls fall back to the classic "VICTORY!" / "DEMO OVER".
+function endGame(playerWon, winnerTank = null, winnerTeam = null) {
   S.phase = 'gameOver';
   S.turnTank = null;
   updateTurnHighlight(); // no turn to mark once the battle is over
@@ -902,16 +989,24 @@ function endGame(playerWon, winnerTank = null) {
   setTimeout(() => {
     let text;
     let cls;
-    if (!playerWon) {
+    if (S.humans.length === 0) {
+      // No humans on the field at all: a demo — quiet ending, winner named
+      // by the surviving tank, the winning team, or nobody.
+      text = winnerTank
+        ? `${winnerTank.name} WINS!`
+        : winnerTeam
+          ? `${winnerTeam} WINS!`
+          : 'DEMO OVER';
+      cls = 'win';
+    } else if (!playerWon) {
       text = 'YOU WERE DEFEATED';
       cls = 'lose';
     } else if (winnerTank && winnerTank !== S.humans[0]) {
       text = `${winnerTank.name} WINS!`;
       cls = 'win';
     } else {
-      // No champion to name: a human team / Player 1 win, or demo CPUs that
-      // annihilated each other.
-      text = S.humans.length === 0 ? 'DEMO OVER' : 'VICTORY!';
+      // No champion to name: a human team / Player 1 win.
+      text = 'VICTORY!';
       cls = 'win';
     }
     overlayText.textContent = text;
@@ -959,8 +1054,7 @@ function showModeSelect() {
   fireBtn.disabled = true;
   overlay.classList.add('hidden');
   modeOverlay.classList.remove('hidden');
-  buildHumanHud();
-  buildCpuHud(false); // hide personalities again on the menu
+  buildHud(false); // hide personalities again on the menu
   updateTurnHighlight(); // menu has no active turn
   setStatus('Pick a mode to start');
 }
@@ -1003,11 +1097,14 @@ function rebuildField(reveal) {
   scene3d.setTerrain(S.heightFn); // ground + grid rebuild at the new extent
   makeHumans(S.humanCount);
   makeCpus(S.cpuCount);
-  buildHumanHud();
-  buildCpuHud(reveal);
+  assignTeams(); // team split before placement, so arcs can seat each team
+  buildHud(reveal);
   placeTanks();
   for (const t of roster()) {
-    scene3d.addTank(t, t.x, t.z, t.colorHex);
+    // Hull wears the team color when teams are on; the turret and the card
+    // keep the tank's individual seat color either way.
+    const hullHex = teamsOn() ? TEAM_COLORS[t.team] : t.colorHex;
+    scene3d.addTank(t, t.x, t.z, t.colorHex, hullHex);
     scene3d.setTankTransform(t);
     scene3d.setTankElevation(t, t.aim.elev);
     scene3d.setTrace(null, t);
@@ -1049,18 +1146,27 @@ function startGame(mode) {
   document.body.classList.toggle('demo', mode === 'demo');
   updateKeyLegends();
   updateAimReadouts();
-  // Roster summary for the opening status line: extra humans first, then CPUs.
-  const bits = [];
-  if (S.humans.length > 1) bits.push(`${S.humans.length} players`);
-  if (S.cpus.length === 1) bits.push('the CPU');
-  else if (S.cpus.length > 1) bits.push(`${S.cpus.length} CPUs`);
-  const foeText = bits.length ? bits.join(' + ') : 'the field';
+  // Roster summary for the opening status line: the enemy team when teams
+  // are on, otherwise extra humans first, then CPUs.
+  let foeText;
+  if (teamsOn() && S.humans.length > 0) {
+    const foeTeam = S.humans[0].team === 0 ? 1 : 0;
+    foeText = `Team ${foeTeam + 1}`;
+  } else {
+    const bits = [];
+    if (S.humans.length > 1) bits.push(`${S.humans.length} players`);
+    if (S.cpus.length === 1) bits.push('the CPU');
+    else if (S.cpus.length > 1) bits.push(`${S.cpus.length} CPUs`);
+    foeText = bits.length ? bits.join(' + ') : 'the field';
+  }
   if (mode === 'demo') {
     // Demo: a CPU-only free-for-all running on the continuous machinery —
     // nobody aims, the player just watches.
     S.phase = 'continuous';
     setStatus(
-      `Demo mode — ${S.cpus.length} CPUs battle it out, sit back and watch!`
+      teamsOn()
+        ? `Demo mode — ${TEAM_NAMES[0]} vs ${TEAM_NAMES[1]}, sit back and watch!`
+        : `Demo mode — ${S.cpus.length} CPUs battle it out, sit back and watch!`
     );
     // Each CPU gets its own initial cooldown so the opening volley doesn't
     // land all at once.
@@ -1185,7 +1291,9 @@ document.querySelectorAll('.human-btn').forEach((btn) => {
 // kept — with 2+ humans. The human row stays visible in every mode: demo
 // offers just its 0 seat, the other modes offer 1..max. Unavailable options
 // are hidden, never disabled; the (possibly clamped) selections are
-// reflected on the buttons.
+// reflected on the buttons. The Teams row follows: 'sides' needs both a
+// human and a CPU side, so it hides (and falls back to Random) whenever
+// either count is 0.
 function clampPickers() {
   const demo = S.gameMode === 'demo';
   const max = MAX_HUMANS[S.gameMode]; // 0 in demo
@@ -1207,6 +1315,14 @@ function clampPickers() {
     // minimum is 2); every option above the total-8 cap is hidden outright.
     b.classList.toggle('hidden', n === 0 ? S.humanCount < 2 || demo : n > maxCpus || (demo && n < 2));
     b.classList.toggle('active', n === S.cpuCount);
+  });
+  // Teams: 'sides' is meaningless without both a human and a CPU side.
+  const sidesNeedsBoth = S.humanCount === 0 || S.cpuCount === 0;
+  if (S.teamsMode === 'sides' && sidesNeedsBoth) S.teamsMode = 'random';
+  document.querySelectorAll('.teams-btn').forEach((b) => {
+    const v = b.dataset.teams;
+    b.classList.toggle('hidden', v === 'sides' && sidesNeedsBoth);
+    b.classList.toggle('active', v === S.teamsMode);
   });
 }
 
@@ -1266,6 +1382,17 @@ document.querySelectorAll('.wind-btn').forEach((btn) => {
     );
     S.windMode = btn.dataset.wind;
     newWind(S.windMode);
+  });
+});
+
+// Teams formation picked on the mode screen: Off (free-for-all), Random
+// (even split), or Humans vs CPU. Refreshes the preview field so team
+// hulls and the grouped HUD show up behind the overlay.
+document.querySelectorAll('.teams-btn').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    S.teamsMode = btn.dataset.teams;
+    clampPickers();
+    rebuildField(false);
   });
 });
 
