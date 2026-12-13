@@ -326,7 +326,9 @@ body.in-game #hud { display: flex; }
 }
 
 /* Option rows on the battle-options screen (mode, human count, CPU count,
-   wind, terrain). */
+   wind, terrain). Every row is the same fixed width and centred by the
+   overlay, so the label column and the option column line up on the same
+   imaginary vertical line down the whole screen. */
 #wind-row,
 #mode-row,
 #human-count-row,
@@ -335,11 +337,24 @@ body.in-game #hud { display: flex; }
   display: flex;
   align-items: center;
   gap: 12px;
+  width: min(540px, 92vw);
   font-size: 13px;
   font-weight: 700;
   letter-spacing: 1px;
   color: var(--dim);
   text-transform: uppercase;
+}
+
+/* Label column: fixed width, right-aligned — every label ends flush against
+   the imaginary line, and the option buttons all start just past it. */
+#wind-row > span,
+#mode-row > span,
+#human-count-row > span,
+#cpu-count-row > span,
+#terrain-row > span {
+  flex: none;
+  width: 130px;
+  text-align: right;
 }
 
 /* Big launch button at the bottom of the mode screen. */
