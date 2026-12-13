@@ -89,14 +89,15 @@ export class Scene3D {
     return new THREE.LineSegments(geo, mat);
   }
 
-  // Altitude → ground color: deep forest in the lowlands, base green near
-  // sea level, rocky gray on the mid slopes, snow on the peaks.
+  // Altitude → ground color: green in the lowlands, brown on the mid
+  // slopes, snow white on the high peaks.
   static COLOR_STOPS = [
-    [-170, 0x0d3b21],
-    [0, 0x14532d],
-    [65, 0x78716c],
-    [115, 0xd6d3d1],
-    [160, 0xfafaf9],
+    [-240, 0x052e16], // near-black green in the deepest lowlands
+    [-170, 0x14532d], // deep green lowlands
+    [-20, 0x15803d], // green
+    [50, 0x6d5138], // earthy brown mid slopes (muted, not red)
+    [110, 0x8c6f4e], // lighter tan-brown up high
+    [150, 0xfafaf9], // snow white peaks
   ];
 
   static terrainColorAt(h, out) {

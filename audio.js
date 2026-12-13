@@ -79,26 +79,32 @@ export class AudioEngine {
     this._noiseBurst(ctx, t + 0.01, 0.45, 0.35, 700, 90);
   }
 
-  // Impact/landing explosion. big = deeper and longer (direct hit).
+  // Impact/landing explosion. big = direct hit: the loudest, longest boom
+  // in the game, layered sub + blast + debris roll + deep tail rumble.
   explosion(big = false) {
     const ctx = this._ensure();
     if (!ctx) return;
     const t = ctx.currentTime;
-    const v = big ? 1 : 0.55;
-    this._sub(ctx, t, big ? 90 : 120, big ? 0.8 : 0.45, 0.7 * v);
-    this._noiseBurst(ctx, t, big ? 0.9 : 0.5, 0.6 * v, big ? 900 : 700, 70);
     if (big) {
-      // secondary debris rumble under the main boom
-      this._noiseBurst(ctx, t + 0.06, 1.2, 0.3, 350, 60);
+      this._sub(ctx, t, 75, 1.1, 0.9); // subsonic heave, deeper and longer
+      this._noiseBurst(ctx, t, 1.2, 0.85, 1000, 60); // main blast
+      this._noiseBurst(ctx, t + 0.1, 1.6, 0.45, 350, 55); // debris roll
+      this._noiseBurst(ctx, t + 0.2, 1.9, 0.35, 240, 40); // tail rumble
+      return;
     }
+    // Splash-radius blast (unchanged).
+    this._sub(ctx, t, 120, 0.45, 0.385);
+    this._noiseBurst(ctx, t, 0.5, 0.33, 700, 70);
   }
 
-  // Soft ground impact for harmless landings (misses).
+  // Ground impact for landings (misses): a heavy, loud boom with a long
+  // rumbling tail so every shell hitting the dirt gets heard.
   impact() {
     const ctx = this._ensure();
     if (!ctx) return;
     const t = ctx.currentTime;
-    this._sub(ctx, t, 75, 0.25, 0.25);
-    this._noiseBurst(ctx, t, 0.3, 0.2, 300, 80);
+    this._sub(ctx, t, 80, 0.45, 0.5); // deep thump, ~2× the old volume
+    this._noiseBurst(ctx, t, 0.55, 0.42, 380, 70); // longer blast body
+    this._noiseBurst(ctx, t + 0.08, 0.9, 0.25, 300, 55); // rolling tail
   }
 }
