@@ -601,7 +601,7 @@ fireBtn.addEventListener('click', playerFire);
 //
 // In 2-human continuous mode the clusters split between the players and the
 // sliders leave the picture: Player 1 holds WASD + R/F (or -/+) and fires
-// with Space; Player 2 holds the arrows + / (raise) and ; (lower) and fires
+// with Space; Player 2 holds the arrows + ; (raise) and / (lower) and fires
 // with Enter.
 const heldKeys = new Set();
 const DIRECTION_SPEED = 70; // degrees per second
@@ -616,8 +616,8 @@ const AIM_KEYS = {
   '=': 'plus', '+': 'plus',
   r: 'plus', R: 'plus',      // R raises power
   f: 'minus', F: 'minus',    // F lowers power
-  ';': 'p2-minus',           // Player 2 power (2-human continuous only)
-  '/': 'p2-plus',
+  ';': 'p2-plus',            // Player 2 power (2-human continuous only)
+  '/': 'p2-minus',
 };
 
 // True while a 2-human continuous battle is being played keyboard-only.
