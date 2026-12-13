@@ -333,6 +333,8 @@ body.in-game #hud { display: flex; }
 #mode-row,
 #human-count-row,
 #cpu-count-row,
+#map-size-row,
+#placement-row,
 #terrain-row {
   display: flex;
   align-items: center;
@@ -351,6 +353,8 @@ body.in-game #hud { display: flex; }
 #mode-row > span,
 #human-count-row > span,
 #cpu-count-row > span,
+#map-size-row > span,
+#placement-row > span,
 #terrain-row > span {
   flex: none;
   width: 130px;

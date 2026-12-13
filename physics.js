@@ -24,7 +24,10 @@ export const Physics = (() => {
   // wind: optional { angle, strength } — a constant horizontal force on the
   // projectile. Strength is deliberately never revealed to the player.
   // heightFn: optional terrain height sampler; shells land on the hills.
-  function step(p, dt, wind = null, heightFn = null) {
+  // halfField: the battlefield's half-extent (scaled by the map-size picker);
+  // a shell that sails well past it is culled so a turn can never stall on
+  // one landing off the map.
+  function step(p, dt, wind = null, heightFn = null, halfField = 700) {
     if (p.done) return;
     p.vel.y -= GRAVITY * dt;
     if (wind) {
@@ -34,12 +37,11 @@ export const Physics = (() => {
     p.pos.addScaledVector(p.vel, dt);
     p.points.push(p.pos.clone());
     // A shot ends when it touches the ground — or once it has sailed
-    // well beyond the 1400-unit field, so the turn can never stall on a
-    // shell that lands off the map.
-    const HALF = 700;
+    // well beyond the field, so the turn can never stall on a shell that
+    // lands off the map.
     const groundY = heightFn ? heightFn(p.pos.x, p.pos.z) : 0;
     const groundHit = p.pos.y <= groundY;
-    if (groundHit || Math.abs(p.pos.x) > HALF + 60 || Math.abs(p.pos.z) > HALF + 60) {
+    if (groundHit || Math.abs(p.pos.x) > halfField + 60 || Math.abs(p.pos.z) > halfField + 60) {
       if (groundHit) p.pos.y = groundY; // rest on the terrain surface
       p.done = true;
     }

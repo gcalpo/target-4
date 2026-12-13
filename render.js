@@ -22,6 +22,10 @@ export class Scene3D {
     this.scene.background = new THREE.Color(0x070b14);
     this.scene.fog = new THREE.Fog(0x070b14, 1400, 3000);
 
+    // Battlefield scale factor (map-size picker); everything below that has
+    // an extent is rebuilt from it by setFieldScale()/setTerrain().
+    this.fieldScale = 1;
+
     this.camera = new THREE.PerspectiveCamera(50, 1, 1, 5000);
     this.camera.position.set(-120, 820, 1080);
 
@@ -44,6 +48,7 @@ export class Scene3D {
       left: -600, right: 600, top: 600, bottom: -600, near: 100, far: 2200,
     });
     this.scene.add(sun);
+    this.sun = sun;
 
     // --- ground ---
     const ground = new THREE.Mesh(
@@ -72,10 +77,31 @@ export class Scene3D {
     this._v2 = new THREE.Vector2();
   }
 
+  // Scale the whole battlefield for the chosen map size: camera framing,
+  // fog, orbit limits, sun shadow frustum, and the ground/grid extents all
+  // follow (the meshes themselves are rebuilt by setTerrain() at the new
+  // scale). Tanks, physics, and terrain features stay fixed-size — only the
+  // space between them grows.
+  setFieldScale(s) {
+    this.fieldScale = s;
+    this.camera.position.set(-120 * s, 820 * s, 1080 * s);
+    this.camera.far = 5000 * s;
+    this.camera.updateProjectionMatrix();
+    this.scene.fog.near = 1400 * s;
+    this.scene.fog.far = 3000 * s;
+    this.controls.maxDistance = 2800 * s; // minDistance stays tank-scale
+    this.sun.position.set(400 * s, 700 * s, 250 * s);
+    const b = 600 * s;
+    Object.assign(this.sun.shadow.camera, {
+      left: -b, right: b, top: b, bottom: -b, near: 100 * s, far: 2200 * s,
+    });
+    this.sun.shadow.camera.updateProjectionMatrix();
+  }
+
   // Subdivided grid lines draped over the terrain (replaces the old flat
   // GridHelper, whose long straight chords would cut through hills).
   makeGrid(heightFn) {
-    const HALF = 700;
+    const HALF = 700 * (this.fieldScale || 1);
     const STEP = 50; // spacing between grid lines
     const SAMPLE = 25; // sample spacing along each line
     const y = (x, z) => (heightFn ? heightFn(x, z) : 0) + 0.5;
@@ -130,7 +156,12 @@ export class Scene3D {
   // so tanks and explosions sit on the surface. Pass null for flat land.
   setTerrain(heightFn) {
     this.heightFn = heightFn || null;
-    const geo = new THREE.PlaneGeometry(1400, 1400, 96, 96);
+    const s = this.fieldScale || 1;
+    // Segments scale with the size so terrain detail per world unit stays
+    // the same on bigger maps.
+    const geo = new THREE.PlaneGeometry(
+      1400 * s, 1400 * s, Math.round(96 * s), Math.round(96 * s)
+    );
     geo.rotateX(-Math.PI / 2);
     let colored = false;
     if (this.heightFn) {

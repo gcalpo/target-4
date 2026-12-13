@@ -110,6 +110,11 @@ const MAX_HUMANS = { turn: 4, continuous: 2, demo: 0 };
 // options that would break the cap (e.g. 7 CPUs with 2 humans).
 const MAX_TOTAL_PLAYERS = 8;
 
+// Map size presets (linear scale): medium is 50% bigger than small, large
+// 50% bigger than medium. Tanks, gravity, projectile speeds, splash radii,
+// and terrain hill sizes stay fixed — only the battlefield extent grows.
+const MAP_SCALES = { small: 1, medium: 1.5, large: 2.25 };
+
 const S = {
   // menu | playerAim | inFlight | cpuTurn (turn mode) | continuous (continuous mode) | gameOver
   phase: 'menu',
@@ -128,6 +133,8 @@ const S = {
   attacks: new Map(),
   wind: null, // { angle, strength } — strength kept hidden from the player
   terrainType: 'hills', // picked on the mode screen: flat | hills | mountains | peaks
+  mapSize: 'small', // picked on the mode screen: small | medium | large
+  placement: 'perimeter', // picked on the mode screen: perimeter | random | scatter
   windMode: 'shifting', // picked on the mode screen: none | steady | shifting
   gameMode: 'continuous', // picked on the mode screen: turn | continuous | demo
   heightFn: makeTerrain('hills'), // terrain height sampler, rebuilt each game
@@ -176,26 +183,70 @@ function updateWind(dt) {
   if (w.angle < -Math.PI) w.angle += TWO_PI;
 }
 
-// Drop all tanks evenly spaced around the field on a circle, each already
-// aimed at the field centre. Works for any roster size (humans + CPUs).
+// Drop the tanks onto the field for the chosen placement pattern, each
+// already aimed at the field centre. Works for any roster size (humans +
+// CPUs) and any map size:
+//   perimeter — evenly spaced around one circle (the classic layout)
+//   random    — area-uniform random points, possibly clumpy
+//   scatter   — random points that keep a minimum spacing between tanks
 function placeTanks() {
   const tanks = roster();
-  const n = tanks.length;
-  const a = Math.random() * Math.PI * 2;
-  const R = 520 + Math.random() * 120; // 520–640 units from center
-  for (let i = 0; i < n; i++) {
-    const ang = a + (i * Math.PI * 2) / n;
-    const t = tanks[i];
-    t.x = Math.cos(ang) * R;
-    t.z = Math.sin(ang) * R;
-    t.facing = Math.atan2(-t.z, -t.x);
-    // Per-tank aim state, seeded from the placement facing.
-    t.aim = {
-      dir: Math.round(((t.facing * 180) / Math.PI + 360) % 360),
-      elev: 45,
-      vel: 700,
-    };
+  const s = MAP_SCALES[S.mapSize];
+  if (S.placement === 'perimeter') {
+    const n = tanks.length;
+    const a = Math.random() * Math.PI * 2;
+    const R = (520 + Math.random() * 120) * s; // 520–640 units, scaled
+    for (let i = 0; i < n; i++) {
+      const ang = a + (i * Math.PI * 2) / n;
+      seatTank(tanks[i], Math.cos(ang) * R, Math.sin(ang) * R);
+    }
+    return;
   }
+  // Random / scatter: uniform points inside a disc (r = R·√u keeps the
+  // density area-uniform rather than crowding the centre).
+  const Rmax = 640 * s;
+  const minGap = S.placement === 'scatter' ? 260 * s : 0;
+  const placed = [];
+  for (const t of tanks) {
+    let spot = null;
+    let bestSpot = null;
+    let bestGap = -1;
+    for (let attempt = 0; attempt < 300; attempt++) {
+      const th = Math.random() * Math.PI * 2;
+      const r = Rmax * Math.sqrt(Math.random());
+      const x = Math.cos(th) * r;
+      const z = Math.sin(th) * r;
+      let gap = Infinity;
+      for (const p of placed) {
+        gap = Math.min(gap, Math.hypot(x - p.x, z - p.z));
+      }
+      if (gap >= minGap) {
+        spot = { x, z };
+        break;
+      }
+      // Scatter: remember the roomiest candidate in case attempts run out.
+      if (gap > bestGap) {
+        bestGap = gap;
+        bestSpot = { x, z };
+      }
+    }
+    const chosen = spot || bestSpot;
+    placed.push(chosen);
+    seatTank(t, chosen.x, chosen.z);
+  }
+}
+
+// Put one tank at (x, z), facing the field centre, with its aim state
+// seeded from the placement facing.
+function seatTank(t, x, z) {
+  t.x = x;
+  t.z = z;
+  t.facing = Math.atan2(-z, -x);
+  t.aim = {
+    dir: Math.round(((t.facing * 180) / Math.PI + 360) % 360),
+    elev: 45,
+    vel: 700,
+  };
 }
 
 // In the modes where the sliders are on screen (turn mode, or continuous with
@@ -936,7 +987,8 @@ function rebuildField(reveal) {
   scene3d.clearShotVisuals();
   for (const t of roster()) scene3d.removeTank(t);
   S.heightFn = makeTerrain(S.terrainType);
-  scene3d.setTerrain(S.heightFn);
+  scene3d.setFieldScale(MAP_SCALES[S.mapSize]); // camera/fog/shadow follow
+  scene3d.setTerrain(S.heightFn); // ground + grid rebuild at the new extent
   makeHumans(S.humanCount);
   makeCpus(S.cpuCount);
   buildHumanHud();
@@ -1050,10 +1102,13 @@ function frame(ts) {
   // Continuous mode: let each CPU fire independently once its cooldown is up.
   updateContinuousFiring();
 
+  // Shells are culled once they sail well past the (scaled) field, so a
+  // bigger map never stalls a turn on a shell landing off it.
+  const halfField = 700 * MAP_SCALES[S.mapSize];
   for (const shooter of roster()) {
     const shot = S.shots.get(shooter);
     if (shot && !shot.proj.done) {
-      Physics.step(shot.proj, dt, S.wind, S.heightFn);
+      Physics.step(shot.proj, dt, S.wind, S.heightFn, halfField);
       if (shot.proj.done || findDirectHit(shot.proj, shooter)) {
         finishShot(shooter);
       }
@@ -1162,6 +1217,30 @@ document.querySelectorAll('.terrain-btn').forEach((btn) => {
       b.classList.toggle('active', b === btn)
     );
     S.terrainType = btn.dataset.terrain;
+    rebuildField(false);
+  });
+});
+
+// Map size picked on the mode screen (Small / Medium / Large); the whole
+// battlefield extent — field, camera, fog — rescales in the preview.
+document.querySelectorAll('.map-btn').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('.map-btn').forEach((b) =>
+      b.classList.toggle('active', b === btn)
+    );
+    S.mapSize = btn.dataset.size;
+    rebuildField(false);
+  });
+});
+
+// Tank placement pattern picked on the mode screen (Perimeter / Random /
+// Scatter); refreshes the preview field behind the overlay.
+document.querySelectorAll('.placement-btn').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('.placement-btn').forEach((b) =>
+      b.classList.toggle('active', b === btn)
+    );
+    S.placement = btn.dataset.placement;
     rebuildField(false);
   });
 });
