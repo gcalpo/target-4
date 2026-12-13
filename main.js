@@ -34,14 +34,22 @@ const restartBtn = document.getElementById('restart');
 const rematchBtn = document.getElementById('rematch');
 
 const TANK_RADIUS = 34;
-// Distinct turret colors for CPU 1..5 so players can tell them apart.
-const CPU_COLORS = [0xf56565, 0xfb923c, 0xa78bfa, 0x60a5fa, 0xf472b6];
+// Distinct turret colors for CPU 1..7 so players can tell them apart.
+const CPU_COLORS = [
+  0xf56565, // red
+  0xfb923c, // orange
+  0xa78bfa, // purple
+  0x60a5fa, // blue
+  0xf472b6, // pink
+  0xa3e635, // lime
+  0x22d3ee, // cyan
+];
 
 const S = {
   // menu | playerAim | inFlight | cpuTurn (turn mode) | continuous (continuous mode) | gameOver
   phase: 'menu',
   mode: null, // 'turn' | 'continuous'
-  cpuCount: 3, // selected on the mode screen, 1–5
+  cpuCount: 3, // selected on the mode screen, 1–7
   player: { x: 0, z: 0, hp: 100, facing: 0, name: 'You' },
   cpus: [], // free-for-all: each CPU picks its own target
   // One live shot per shooter; continuous mode allows one per shooter at once.
@@ -187,8 +195,10 @@ function setStatus(txt) {
 
 function updateHUD() {
   hpEls.player.style.width = Math.max(0, S.player.hp) + '%';
+  scene3d.refreshCard(S.player);
   S.cpus.forEach((c, i) => {
     if (hpEls.cpus[i]) hpEls.cpus[i].style.width = Math.max(0, c.hp) + '%';
+    scene3d.refreshCard(c);
   });
 }
 
@@ -499,6 +509,13 @@ function showModeSelect() {
 // the live preview behind the Battle Options screen (reveal=false keeps
 // personalities hidden) and at game start (reveal=true).
 function rebuildField(reveal) {
+  // Fresh HP so the menu preview's floating cards never show a stale score
+  // from a finished game.
+  S.player.hp = 100;
+  // Wipe last battle's shell/trail/trace visuals before the tanks are
+  // replaced — the old CPU objects are discarded, and their traces would
+  // otherwise linger on the field.
+  scene3d.clearShotVisuals();
   scene3d.removeTank(S.player);
   for (const c of S.cpus) scene3d.removeTank(c);
   S.heightFn = makeTerrain(S.terrainType);
@@ -609,7 +626,7 @@ document.querySelectorAll('.mode-btn').forEach((btn) => {
   });
 });
 
-// CPU player count (1–5) picked on the mode screen; refreshes the preview
+// CPU player count (1–7) picked on the mode screen; refreshes the preview
 // field behind the overlay.
 document.querySelectorAll('.cpu-btn').forEach((btn) => {
   btn.addEventListener('click', () => {

@@ -96,7 +96,7 @@ body {
 #you-side .name { font-size: 11px; }
 #you-side .hpbar { flex: none; height: 12px; }
 
-/* CPU side of the HUD: one row per CPU player (1–5). Takes the width the
+/* CPU side of the HUD: one row per CPU player (1–7). Takes the width the
    ticker vacated; names sit above uniform full-width bars. */
 #cpus {
   flex: 1;
@@ -239,8 +239,8 @@ body {
 
 #start-battle:hover { filter: brightness(1.1); }
 
-/* CPU player count selector (1–5). */
-.count-buttons { display: flex; gap: 8px; }
+/* CPU player count selector (1–7). */
+.count-buttons { display: flex; gap: 8px; flex-wrap: wrap; }
 
 .count-btn {
   padding: 6px 16px;

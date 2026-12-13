@@ -3,6 +3,14 @@
 import * as THREE from 'three';
 import { OrbitControls } from './vendor/OrbitControls.js';
 
+// Rounded-rect path helper for the tank cards' canvas drawing (falls back
+// to a plain rect where roundRect is unavailable).
+function roundedRect(ctx, x, y, w, h, r) {
+  ctx.beginPath();
+  if (ctx.roundRect) ctx.roundRect(x, y, w, h, r);
+  else ctx.rect(x, y, w, h);
+}
+
 export class Scene3D {
   constructor(canvas) {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
@@ -204,8 +212,84 @@ export class Scene3D {
     const { group, turret, barrelPivot } = this.makeTank(colorHex);
     group.position.set(x, 0, z);
     this.scene.add(group);
-    this.tankMeshes.set(tank, { group, turret, barrelPivot, colorHex });
+
+    // Floating name/health card: a camera-facing sprite hovering above the
+    // tank, redrawn whenever its HP changes. It lives in the scene rather
+    // than the tank group so removal can dispose its texture without
+    // touching the geometry shared by all sprites.
+    const canvas = document.createElement('canvas');
+    canvas.width = 256;
+    canvas.height = 88;
+    const texture = new THREE.CanvasTexture(canvas);
+    const sprite = new THREE.Sprite(
+      new THREE.SpriteMaterial({
+        map: texture,
+        transparent: true,
+        depthWrite: false,
+      })
+    );
+    sprite.scale.set(130, 44.7, 1);
+    const y = this.heightFn ? this.heightFn(x, z) : 0;
+    sprite.position.set(x, y + 82, z);
+    this.scene.add(sprite);
+
+    this.tankMeshes.set(tank, {
+      group,
+      turret,
+      barrelPivot,
+      colorHex,
+      card: { canvas, ctx: canvas.getContext('2d'), texture, sprite },
+    });
+    this.refreshCard(tank);
     return group;
+  }
+
+  // Redraw a tank's floating name/health card from its live state. The
+  // panel stays dark; the lifebar carries the tank's own color with the
+  // same two-tone gradient the HUD bars use (base → 35% brightened).
+  refreshCard(tank) {
+    const entry = this.tankMeshes.get(tank);
+    if (!entry || !entry.card) return;
+    const { ctx, texture } = entry.card;
+    const W = 256;
+    const H = 88;
+    const hp = Math.max(0, Math.round(tank.hp));
+    const pct = Math.max(0, Math.min(100, tank.hp)) / 100;
+    const c = entry.colorHex;
+    const r = (c >> 16) & 255;
+    const g = (c >> 8) & 255;
+    const b = c & 255;
+    const lift = (v) => Math.round(v + (255 - v) * 0.35);
+    ctx.clearRect(0, 0, W, H);
+    // Dark panel
+    roundedRect(ctx, 4, 4, W - 8, H - 8, 16);
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.78)';
+    ctx.fill();
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.55)';
+    ctx.stroke();
+    // Name + HP number
+    ctx.textBaseline = 'middle';
+    ctx.font = 'bold 28px "Segoe UI", system-ui, sans-serif';
+    ctx.fillStyle = '#e2e8f0';
+    ctx.textAlign = 'left';
+    ctx.fillText(tank.name || 'YOU', 18, 30);
+    ctx.textAlign = 'right';
+    ctx.fillText(String(hp), W - 18, 30);
+    // Lifebar: tank color, two-tone like the HUD
+    roundedRect(ctx, 18, 52, W - 36, 18, 9);
+    ctx.fillStyle = '#1e293b';
+    ctx.fill();
+    if (pct > 0) {
+      const w = Math.max(14, (W - 36) * pct);
+      const grad = ctx.createLinearGradient(18, 0, 18 + w, 0);
+      grad.addColorStop(0, `rgb(${r}, ${g}, ${b})`);
+      grad.addColorStop(1, `rgb(${lift(r)}, ${lift(g)}, ${lift(b)})`);
+      roundedRect(ctx, 18, 52, w, 18, 9);
+      ctx.fillStyle = grad;
+      ctx.fill();
+    }
+    texture.needsUpdate = true;
   }
 
   setTankTransform(tank) {
@@ -214,6 +298,7 @@ export class Scene3D {
     const y = this.heightFn ? this.heightFn(tank.x, tank.z) : 0;
     entry.group.position.set(tank.x, y, tank.z);
     entry.turret.rotation.y = -tank.facing;
+    if (entry.card) entry.card.sprite.position.set(tank.x, y + 82, tank.z);
   }
 
   // Remove a tank from the field entirely (once destroyed), freeing GPU
@@ -222,6 +307,13 @@ export class Scene3D {
     const entry = this.tankMeshes.get(tank);
     if (!entry) return;
     this.scene.remove(entry.group);
+    if (entry.card) {
+      // Sprite geometry is shared across all sprites — dispose only this
+      // card's own material and texture.
+      this.scene.remove(entry.card.sprite);
+      entry.card.sprite.material.dispose();
+      entry.card.texture.dispose();
+    }
     entry.group.traverse((o) => {
       if (o.geometry) o.geometry.dispose();
       if (o.material) o.material.dispose();
@@ -377,6 +469,20 @@ export class Scene3D {
         shot.proj.points
       );
     }
+  }
+
+  // Drop every shooter's shell/trail/trace trio. A fresh game replaces the
+  // CPU tank objects, and their old visuals would otherwise linger in the
+  // scene (stale traces) and leak memory.
+  clearShotVisuals() {
+    for (const v of this.shotVisuals.values()) {
+      for (const obj of [v.shell, v.trail, v.trace]) {
+        this.scene.remove(obj);
+        obj.geometry.dispose();
+        obj.material.dispose();
+      }
+    }
+    this.shotVisuals.clear();
   }
 
   setTrace(points, shooter) {
