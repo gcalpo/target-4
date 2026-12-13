@@ -103,69 +103,6 @@ export class AudioEngine {
     this._noiseBurst(ctx, t, 0.5, 0.33, 700, 70);
   }
 
-  // A shell's in-flight whistle: a live voice whose pitch tracks the
-  // projectile's altitude relative to where it was fired. Climbing above the
-  // muzzle raises the whistle; sinking below it drops the pitch (one octave
-  // across ±700 world units). Returns a handle with setAltitude(dy)/stop(),
-  // or null when audio is unavailable.
-  bulletFlight() {
-    const ctx = this._ensure();
-    if (!ctx) return null;
-    const t = ctx.currentTime;
-
-    // Whistle tone.
-    const osc = ctx.createOscillator();
-    osc.type = 'triangle';
-    const oscGain = ctx.createGain();
-    oscGain.gain.value = 0.5;
-
-    // Air-rush layer: looped noise through a bandpass that tracks the tone.
-    const noise = ctx.createBufferSource();
-    noise.buffer = this._noiseBuffer(ctx, 2);
-    noise.loop = true;
-    const band = ctx.createBiquadFilter();
-    band.type = 'bandpass';
-    band.Q.value = 1.2;
-    const noiseGain = ctx.createGain();
-    noiseGain.gain.value = 0.4;
-
-    const out = ctx.createGain();
-    out.gain.setValueAtTime(0.0001, t);
-    out.gain.exponentialRampToValueAtTime(0.16, t + 0.08); // swell in quickly
-
-    osc.connect(oscGain).connect(out);
-    noise.connect(band).connect(noiseGain).connect(out);
-    out.connect(this.master);
-
-    const setPitch = (hz, when) => {
-      osc.frequency.setTargetAtTime(hz, when, 0.03);
-      band.frequency.setTargetAtTime(hz * 2.5, when, 0.03);
-    };
-    setPitch(240, t);
-
-    osc.start(t);
-    noise.start(t);
-    let stopped = false;
-
-    return {
-      // dy = projectile altitude minus launch altitude, in world units.
-      setAltitude(dy) {
-        if (stopped) return;
-        const n = Math.max(-1, Math.min(1, dy / 700)); // ±1 octave
-        setPitch(240 * Math.pow(2, n), ctx.currentTime);
-      },
-      stop() {
-        if (stopped) return;
-        stopped = true;
-        const now = ctx.currentTime;
-        out.gain.cancelScheduledValues(now);
-        out.gain.setTargetAtTime(0.0001, now, 0.05); // quick, click-free tail
-        osc.stop(now + 0.3);
-        noise.stop(now + 0.3);
-      },
-    };
-  }
-
   // Ground impact for landings (misses): a heavy, loud boom with a long
   // rumbling tail so every shell hitting the dirt gets heard.
   impact() {

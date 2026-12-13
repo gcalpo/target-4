@@ -294,8 +294,6 @@ function fire(shooter, bearing, elevation, speed) {
   const startY = S.heightFn(shooter.x, shooter.z) + 8;
   S.shots.set(shooter, {
     proj: Physics.launch(shooter, bearing, elevation, speed, startY),
-    startY, // launch altitude — the whistle tracks height relative to this
-    voice: audio.bulletFlight(), // in-flight whistle, pitch follows altitude
   });
   scene3d.setTrace(null, shooter);
   if (shooter === S.player) {
@@ -352,10 +350,13 @@ function allCpusDead() {
 }
 
 function finishShot(shooter) {
-  const { proj, voice } = S.shots.get(shooter);
-  voice?.stop(); // silence the whistle as the shell lands
+  const { proj } = S.shots.get(shooter);
   S.shots.delete(shooter);
   scene3d.setTrace(proj.points, shooter); // persistent trace of the shot
+
+  // Continuous mode: the CPU's cooldown restarts once its shell has landed,
+  // so it "thinks" and fires again a moment later.
+  if (S.mode === 'continuous' && shooter !== S.player) scheduleCpuFire(shooter);
 
   const hitTank = findDirectHit(proj, shooter);
   if (hitTank) {
@@ -488,20 +489,13 @@ function runNextCpuTurn() {
   }, 900);
 }
 
-// Stop any in-flight shell whistles before discarding live shots, so an
-// abandoned battle never leaves a voice humming.
 function clearShots() {
-  for (const shot of S.shots.values()) shot.voice?.stop();
   S.shots.clear();
 }
 
 function endGame(playerWon) {
   S.phase = 'gameOver';
   updateTurnHighlight(); // no turn to mark once the battle is over
-  if (cpuTimer) {
-    clearTimeout(cpuTimer);
-    cpuTimer = null;
-  }
   clearShots();
   setTimeout(() => {
     overlayText.textContent = playerWon ? 'VICTORY!' : 'DEFEATED';
@@ -511,27 +505,29 @@ function endGame(playerWon) {
   }, 700);
 }
 
-// CPU auto-fire cooldown for continuous mode: round-robin over living CPUs,
-// firing one idle CPU per tick so the pacing stays sane with 1–3 of them.
-let cpuTimer = null;
-let contIdx = 0;
+// Continuous mode: each CPU is an independent combatant. It re-aims and fires
+// again a short "thinking" delay after its previous shell resolves, so shells
+// from different CPUs can be in the air at the same time. The main loop polls
+// each CPU's cooldown; no shared round-robin timer.
+const CPU_THINK_MIN_MS = 900;
+const CPU_THINK_MAX_MS = 4000;
 
-function scheduleCpuFire() {
-  if (cpuTimer) clearTimeout(cpuTimer);
-  cpuTimer = setTimeout(() => {
-    if (S.phase !== 'continuous') return;
-    const alive = S.cpus.filter((c) => c.hp > 0);
-    for (let k = 0; k < alive.length; k++) {
-      const cpu = alive[(contIdx + k) % alive.length];
-      if (!S.shots.has(cpu)) {
-        contIdx = (contIdx + k + 1) % alive.length;
-        const shot = cpuAim(cpu);
-        fire(cpu, shot.bearing, shot.elevation, shot.speed);
-        break;
-      }
+function scheduleCpuFire(cpu) {
+  cpu.nextFire =
+    performance.now() +
+    CPU_THINK_MIN_MS +
+    Math.random() * (CPU_THINK_MAX_MS - CPU_THINK_MIN_MS);
+}
+
+function updateContinuousFiring() {
+  if (S.phase !== 'continuous') return;
+  const now = performance.now();
+  for (const cpu of S.cpus) {
+    if (cpu.hp > 0 && !S.shots.has(cpu) && now >= cpu.nextFire) {
+      const shot = cpuAim(cpu);
+      fire(cpu, shot.bearing, shot.elevation, shot.speed);
     }
-    if (S.phase === 'continuous') scheduleCpuFire();
-  }, 2400 + Math.random() * 2200);
+  }
 }
 
 function showModeSelect() {
@@ -539,10 +535,6 @@ function showModeSelect() {
   S.phase = 'menu';
   document.body.classList.remove('in-game'); // menu screens: battlefield only
   openOptionsBtn.classList.add('hidden');
-  if (cpuTimer) {
-    clearTimeout(cpuTimer);
-    cpuTimer = null;
-  }
   clearShots();
   fireBtn.disabled = true;
   overlay.classList.add('hidden');
@@ -556,10 +548,6 @@ function showModeSelect() {
 // preview field — the same state the page starts in. The splash's Enter
 // button re-opens the gateway to Battle Options from here.
 function exitToTitle() {
-  if (cpuTimer) {
-    clearTimeout(cpuTimer);
-    cpuTimer = null;
-  }
   clearShots();
   S.mode = null;
   S.phase = 'menu';
@@ -627,7 +615,9 @@ function startGame(mode) {
   if (mode === 'continuous') {
     S.phase = 'continuous';
     setStatus(`Continuous mode — fire whenever you are! vs ${foeText}`);
-    scheduleCpuFire();
+    // Each CPU gets its own initial cooldown so the opening volley doesn't
+    // land all at once.
+    S.cpus.forEach((c) => scheduleCpuFire(c));
   } else {
     S.phase = 'playerAim';
     setStatus(`Turn-based vs ${foeText} — aim with the sliders, then FIRE`);
@@ -663,11 +653,13 @@ function frame(ts) {
     );
   }
 
+  // Continuous mode: let each CPU fire independently once its cooldown is up.
+  updateContinuousFiring();
+
   for (const shooter of [S.player, ...S.cpus]) {
     const shot = S.shots.get(shooter);
     if (shot && !shot.proj.done) {
       Physics.step(shot.proj, dt, S.wind, S.heightFn);
-      shot.voice?.setAltitude(shot.proj.pos.y - shot.startY);
       if (shot.proj.done || findDirectHit(shot.proj, shooter)) {
         finishShot(shooter);
       }
