@@ -60,6 +60,16 @@ const modeOverlay = document.getElementById('mode-overlay');
 const overlayText = document.getElementById('overlay-text');
 const cpuSide = document.getElementById('cpus');
 const youSide = document.getElementById('you-side');
+const p1Name = document.getElementById('p1-name');
+// Key-legend pieces: the bottom-left panel morphs between the shared legend
+// and Player 1's in 2-human continuous mode; the bottom-right panel is
+// Player 2's; the aim readouts track each player's live values there.
+const legendTitleP1 = document.getElementById('legend-title-p1');
+const legendClusterArrows = document.getElementById('legend-cluster-arrows');
+const legendEnterRow = document.getElementById('legend-enter-row');
+const keyLegendP2 = document.getElementById('key-legend-p2');
+const aimReadoutP1 = document.getElementById('aim-readout-p1');
+const aimReadoutP2 = document.getElementById('aim-readout-p2');
 const hpEls = {
   player: document.getElementById('hp-player'),
   cpus: [],
@@ -85,14 +95,28 @@ const CPU_COLORS = [
   0xa3e635, // lime
   0x22d3ee, // cyan
 ];
+// Distinct turret colors for hot-seat human players 1..4. Player 1 keeps the
+// classic teal so the "YOU" bar and tank always match; the rest are hues the
+// CPU palette does not use.
+const HUMAN_COLORS = [
+  0x2dd4bf, // teal — Player 1 ("YOU")
+  0xfbbf24, // amber
+  0x34d399, // emerald
+  0xf1f5f9, // white
+];
+// Human-player ceiling per mode: Turn-Based seats up to 4, Continuous up to 2.
+const MAX_HUMANS = { turn: 4, continuous: 2 };
 
 const S = {
   // menu | playerAim | inFlight | cpuTurn (turn mode) | continuous (continuous mode) | gameOver
   phase: 'menu',
   mode: null, // 'turn' | 'continuous'
-  cpuCount: 3, // selected on the mode screen, 1–7
-  player: { x: 0, z: 0, hp: 100, facing: 0, name: 'You' },
+  humanCount: 1, // selected on the mode screen: 1–4 (1–2 in continuous)
+  cpuCount: 3, // selected on the mode screen, 1–7 (0 allowed with 2+ humans)
+  player: { x: 0, z: 0, hp: 100, facing: 0, name: 'You' }, // alias for humans[0]
+  humans: [], // hot-seat keyboard players; humans[0] is "You"
   cpus: [], // free-for-all: each CPU picks its own target
+  turnTank: null, // whose turn it is in turn mode (a tank from the roster)
   // One live shot per shooter; continuous mode allows one per shooter at once.
   shots: new Map(),
   // Damage memory: victim tank → [{ from, dmg, t }], feeds the Avenger
@@ -104,6 +128,25 @@ const S = {
   gameMode: 'continuous', // picked on the mode screen: turn | continuous
   heightFn: makeTerrain('hills'), // terrain height sampler, rebuilt each game
 };
+
+// Full combatant roster: humans first (Player 1 leading), then the CPUs.
+function roster() {
+  return [...S.humans, ...S.cpus];
+}
+
+// The foes side of the HUD: every human except Player 1 (who owns the
+// you-side panel), followed by the CPUs.
+function foeRoster() {
+  return [...S.humans.slice(1), ...S.cpus];
+}
+
+// Human players share roster slots with CPUs: each extra human replaces one
+// CPU one-for-one, so picking more humans shrinks the CPU side. Choosing 0
+// CPUs explicitly (offered once 2+ humans are picked) yields a pure-human
+// battle.
+function cpuSlots() {
+  return Math.max(0, S.cpuCount - (S.humanCount - 1));
+}
 
 // New wind on every fresh game. mode: 'none' (dead calm — strength 0, the
 // flag hangs limp), 'steady' (fixed bearing, strength 25–80), or 'shifting'
@@ -144,31 +187,39 @@ function updateWind(dt) {
 }
 
 // Drop all tanks evenly spaced around the field on a circle, each already
-// aimed at the field centre. With one CPU this reproduces the classic
-// mirror-image placement.
+// aimed at the field centre. Works for any roster size (humans + CPUs).
 function placeTanks() {
-  const n = S.cpus.length;
+  const tanks = roster();
+  const n = tanks.length;
   const a = Math.random() * Math.PI * 2;
   const R = 520 + Math.random() * 120; // 520–640 units from center
-  S.player.x = Math.cos(a) * R;
-  S.player.z = Math.sin(a) * R;
-  S.player.facing = Math.atan2(-S.player.z, -S.player.x);
   for (let i = 0; i < n; i++) {
-    const ang = a + ((i + 1) * Math.PI * 2) / (n + 1);
-    const c = S.cpus[i];
-    c.x = Math.cos(ang) * R;
-    c.z = Math.sin(ang) * R;
-    c.facing = Math.atan2(-c.z, -c.x);
+    const ang = a + (i * Math.PI * 2) / n;
+    const t = tanks[i];
+    t.x = Math.cos(ang) * R;
+    t.z = Math.sin(ang) * R;
+    t.facing = Math.atan2(-t.z, -t.x);
+    // Per-tank aim state, seeded from the placement facing.
+    t.aim = {
+      dir: Math.round(((t.facing * 180) / Math.PI + 360) % 360),
+      elev: 45,
+      vel: 700,
+    };
   }
 }
 
-// Keep the direction slider in sync with the player's facing.
-function syncDirectionSlider() {
-  const deg = Math.round(
-    ((S.player.facing * 180) / Math.PI + 360) % 360
-  );
-  directionInput.value = String(deg);
-  directionVal.textContent = deg + '\u00B0';
+// In the modes where the sliders are on screen (turn mode, or continuous with
+// a single human), they drive this tank: the human whose turn it is in turn
+// mode, otherwise Player 1.
+function sliderTank() {
+  if (S.mode === 'turn' && S.turnTank && S.turnTank.isHuman) return S.turnTank;
+  return S.humans[0];
+}
+
+// Sliders are only in play outside 2-human continuous mode, where both
+// players are keyboard-only and the control panel is hidden.
+function slidersInPlay() {
+  return !(S.mode === 'continuous' && S.humans.length === 2);
 }
 
 // CSS gradient matching a tank color (brightened second stop so the bars
@@ -181,29 +232,59 @@ function tankGradient(hex) {
   return `linear-gradient(90deg, rgb(${r}, ${g}, ${b}), rgb(${lift(r)}, ${lift(g)}, ${lift(b)}))`;
 }
 
-// Rebuild the CPU side of the HUD: one HP bar per CPU player, each tinted
-// with that CPU's tank color. Personality labels are only revealed once a
-// game actually starts (`reveal`), so the mode screen stays a mystery.
-function buildCpuHud(n, reveal = false) {
+// Rebuild the foes side of the HUD: one HP bar per human beyond Player 1 and
+// per CPU, each tinted with that tank's color. CPU personality labels are only
+// revealed once a game actually starts (`reveal`), so the mode screen stays a
+// mystery.
+function buildFoeHud(reveal = false) {
+  const foes = foeRoster();
   cpuSide.textContent = '';
   hpEls.cpus = [];
-  for (let i = 0; i < n; i++) {
+  foes.forEach((t, i) => {
     const row = document.createElement('div');
     row.className = 'fighter';
     const name = document.createElement('span');
     name.className = 'name';
-    const suffix = reveal ? ` · ${S.cpus[i].personality.label}` : '';
-    name.textContent = n === 1 ? `CPU${suffix}` : `CPU ${i + 1}${suffix}`;
+    if (t.isHuman) {
+      name.textContent = t.name;
+    } else {
+      const cpuNum = i - (S.humans.length - 1) + 1;
+      const suffix = reveal ? ` · ${t.personality.label}` : '';
+      name.textContent =
+        S.cpus.length === 1 ? `CPU${suffix}` : `CPU ${cpuNum}${suffix}`;
+    }
     const bar = document.createElement('div');
     bar.className = 'hpbar';
     const fill = document.createElement('div');
     fill.className = 'hpfill';
-    fill.style.background = tankGradient(CPU_COLORS[i % CPU_COLORS.length]);
+    fill.style.background = tankGradient(t.colorHex);
     bar.appendChild(fill);
     row.append(name, bar);
     cpuSide.appendChild(row);
     hpEls.cpus.push(fill);
+  });
+  // Player 1's HUD name flips to "PLAYER 1" once hot-seat peers join.
+  p1Name.textContent = S.humans.length > 1 ? 'PLAYER 1' : 'YOU';
+}
+
+// Spawn a fresh set of human (hot-seat) tanks for a game. They carry per-tank
+// aim state instead of personalities/intel — humans aim themselves.
+function makeHumans(n) {
+  S.humans = [];
+  for (let i = 0; i < n; i++) {
+    const h = {
+      x: 0,
+      z: 0,
+      hp: 100,
+      facing: 0,
+      isHuman: true,
+      colorHex: HUMAN_COLORS[i % HUMAN_COLORS.length],
+      name: n === 1 ? 'You' : `PLAYER ${i + 1}`,
+      aim: { dir: 315, elev: 45, vel: 700 },
+    };
+    S.humans.push(h);
   }
+  S.player = S.humans[0];
 }
 
 // Spawn a fresh set of CPU tank objects for a game, each with a randomly
@@ -216,6 +297,7 @@ function makeCpus(n) {
       z: 0,
       hp: 100,
       facing: 0,
+      colorHex: CPU_COLORS[i % CPU_COLORS.length],
       personality: rollPersonality(),
       intel: rollIntel(),
       name: n === 1 ? 'CPU' : `CPU ${i + 1}`,
@@ -228,7 +310,8 @@ function makeCpus(n) {
 // exists from the start so the flagpole reacts to the wind picker live.
 newWind(S.windMode);
 rebuildField(false);
-syncDirectionSlider();
+syncSliders();
+clampPickers();
 
 function setStatus(txt) {
   statusEl.textContent = txt;
@@ -237,59 +320,127 @@ function setStatus(txt) {
 function updateHUD() {
   hpEls.player.style.width = Math.max(0, S.player.hp) + '%';
   scene3d.refreshCard(S.player);
-  S.cpus.forEach((c, i) => {
-    if (hpEls.cpus[i]) hpEls.cpus[i].style.width = Math.max(0, c.hp) + '%';
-    scene3d.refreshCard(c);
+  foeRoster().forEach((t, i) => {
+    if (hpEls.cpus[i]) hpEls.cpus[i].style.width = Math.max(0, t.hp) + '%';
+    scene3d.refreshCard(t);
   });
 }
 
-// In turn mode, mark whose turn it is with a glow on the HUD: the player's
-// column while aiming, the CPU row of whoever is aiming/firing. Every other
-// phase (in flight, continuous, menu, game over) shows no highlight.
+// In turn mode, mark whose turn it is with a glow on the HUD: Player 1's
+// column while a human is aiming, the foe row of whoever is aiming/firing.
+// Every other phase (in flight, continuous, menu, game over) shows no
+// highlight.
 function updateTurnHighlight() {
   const inTurn = S.mode === 'turn';
-  youSide.classList.toggle('active-turn', inTurn && S.phase === 'playerAim');
+  const foes = foeRoster();
+  youSide.classList.toggle(
+    'active-turn',
+    inTurn && S.phase === 'playerAim' && S.turnTank === S.humans[0]
+  );
   cpuSide.querySelectorAll('.fighter').forEach((row, i) => {
     row.classList.toggle(
       'active-turn',
-      inTurn && S.phase === 'cpuTurn' && i === turnCpuIdx
+      inTurn &&
+        (S.phase === 'playerAim' || S.phase === 'cpuTurn') &&
+        foes[i] === S.turnTank
     );
   });
 }
 
 // Aim setters: single source of truth shared by the sliders, the keyboard,
-// and syncDirectionSlider(). Each keeps the slider, its readout, and the 3D
-// turret in step.
-function setDirection(deg) {
-  directionInput.value = String(deg);
-  directionVal.textContent = deg + '\u00B0';
-  S.player.facing = (deg * Math.PI) / 180;
-  scene3d.setTankTransform(S.player);
+// and turn hand-over. Each keeps the target tank's aim state, its 3D turret,
+// and — while the sliders are on screen — the slider DOM and readouts in step.
+function setTankDirection(tank, deg) {
+  deg = ((deg % 360) + 360) % 360;
+  tank.aim.dir = deg;
+  tank.facing = (deg * Math.PI) / 180;
+  scene3d.setTankTransform(tank);
+  if (tank === sliderTank() && slidersInPlay()) {
+    directionInput.value = String(deg);
+    directionVal.textContent = deg + '\u00B0';
+  }
+  updateAimReadouts();
 }
 
-function setElevation(deg) {
-  angleInput.value = String(deg);
-  angleVal.textContent = deg + '\u00B0';
-  // Live-preview the barrel pitch as the value moves (player's tank only).
-  scene3d.setTankElevation(S.player, deg);
+function setTankElevation(tank, deg) {
+  tank.aim.elev = deg;
+  // Live-preview the barrel pitch as the value moves.
+  scene3d.setTankElevation(tank, deg);
+  if (tank === sliderTank() && slidersInPlay()) {
+    angleInput.value = String(deg);
+    angleVal.textContent = deg + '\u00B0';
+  }
+  updateAimReadouts();
 }
 
-function setVelocity(v) {
-  velInput.value = String(v);
-  velVal.textContent = String(v);
+function setTankVelocity(tank, v) {
+  tank.aim.vel = v;
+  if (tank === sliderTank() && slidersInPlay()) {
+    velInput.value = String(v);
+    velVal.textContent = String(v);
+  }
+  updateAimReadouts();
 }
 
-// Direction slider: yaw the player's turret live, 0–359° in world
+// Keep all three sliders in step with the tank they currently drive.
+function syncSliders() {
+  const t = sliderTank();
+  if (!t || !slidersInPlay()) return;
+  directionInput.value = String(t.aim.dir);
+  directionVal.textContent = t.aim.dir + '\u00B0';
+  angleInput.value = String(t.aim.elev);
+  angleVal.textContent = t.aim.elev + '\u00B0';
+  velInput.value = String(t.aim.vel);
+  velVal.textContent = String(t.aim.vel);
+}
+
+// Legend layout: in 2-human continuous mode the bottom-left panel becomes
+// Player 1's (WASD + R/F + Space; the arrows and the Enter row hide, since
+// Enter is Player 2's fire key) and the mirrored bottom-right panel shows
+// Player 2's keys. Every other mode keeps the shared legend and hides the
+// Player 2 panel.
+function updateKeyLegends() {
+  const two = twoHumanContinuous();
+  legendTitleP1.textContent = two ? 'Player 1' : 'Keys';
+  legendClusterArrows.classList.toggle('hidden', two);
+  legendEnterRow.classList.toggle('hidden', two);
+  keyLegendP2.classList.toggle('hidden', !two);
+}
+
+// Live aim readouts under each legend panel, only meaningful in 2-human
+// continuous mode where neither player has sliders.
+function updateAimReadouts() {
+  if (!twoHumanContinuous() || S.humans.length < 2) return;
+  const [p1, p2] = S.humans;
+  const fmt = (t) =>
+    `${t.aim.dir}\u00B0 \u00B7 ${t.aim.elev}\u00B0 \u00B7 ${t.aim.vel}`;
+  aimReadoutP1.textContent = fmt(p1);
+  aimReadoutP2.textContent = fmt(p2);
+}
+
+// Direction slider: yaw the driven tank's turret live, 0–359° in world
 // (x, z) convention to match the bearing used at launch time.
-directionInput.addEventListener('input', () => setDirection(+directionInput.value));
-angleInput.addEventListener('input', () => setElevation(+angleInput.value));
-velInput.addEventListener('input', () => setVelocity(+velInput.value));
+directionInput.addEventListener('input', () => setTankDirection(sliderTank(), +directionInput.value));
+angleInput.addEventListener('input', () => setTankElevation(sliderTank(), +angleInput.value));
+velInput.addEventListener('input', () => setTankVelocity(sliderTank(), +velInput.value));
 
+// Fire a human's tank, if a shot is allowed right now: one live shell per
+// shooter, and in turn mode only the tank whose turn it is may fire.
+function humanFire(tank) {
+  if (!tank || tank.hp <= 0 || S.shots.has(tank)) return;
+  if (S.mode === 'turn') {
+    if (S.phase !== 'playerAim' || tank !== S.turnTank) return;
+  } else if (S.phase !== 'continuous') {
+    return;
+  }
+  const a = tank.aim;
+  fire(tank, (a.dir * Math.PI) / 180, a.elev, a.vel);
+}
+
+// Space / FIRE button: fire Player 1 in continuous mode, or whoever's turn
+// it is in turn mode.
 function playerFire() {
-  if (fireBtn.disabled || S.shots.has(S.player)) return;
-  if (S.phase !== 'playerAim' && S.phase !== 'continuous') return;
-  const bearing = (+directionInput.value * Math.PI) / 180;
-  fire(S.player, bearing, +angleInput.value, +velInput.value);
+  humanFire(S.mode === 'turn' ? S.turnTank : S.humans[0]);
 }
 
 fireBtn.addEventListener('click', playerFire);
@@ -302,22 +453,39 @@ fireBtn.addEventListener('click', playerFire);
 // Battle, Rematch); Escape backs out of the exit confirmation. A focused
 // slider keeps its native arrow-key behaviour, so those keys are never
 // doubled.
+//
+// In 2-human continuous mode the clusters split between the players and the
+// sliders leave the picture: Player 1 holds WASD + R/F (or -/+) and fires
+// with Space; Player 2 holds the arrows + / (raise) and ; (lower) and fires
+// with Enter.
 const heldKeys = new Set();
 const DIRECTION_SPEED = 70; // degrees per second
 const ELEVATION_SPEED = 35; // degrees per second
 const VELOCITY_SPEED = 300; // velocity units per second
 const AIM_KEYS = {
-  ArrowLeft: 'left', a: 'left', A: 'left',
-  ArrowRight: 'right', d: 'right', D: 'right',
-  ArrowUp: 'up', w: 'up', W: 'up',
-  ArrowDown: 'down', s: 'down', S: 'down',
+  ArrowLeft: 'arrow-left', a: 'wasd-left', A: 'wasd-left',
+  ArrowRight: 'arrow-right', d: 'wasd-right', D: 'wasd-right',
+  ArrowUp: 'arrow-up', w: 'wasd-up', W: 'wasd-up',
+  ArrowDown: 'arrow-down', s: 'wasd-down', S: 'wasd-down',
   '-': 'minus', _: 'minus',
   '=': 'plus', '+': 'plus',
   r: 'plus', R: 'plus',      // R raises power
   f: 'minus', F: 'minus',    // F lowers power
+  ';': 'p2-minus',           // Player 2 power (2-human continuous only)
+  '/': 'p2-plus',
 };
 
+// True while a 2-human continuous battle is being played keyboard-only.
+function twoHumanContinuous() {
+  return S.mode === 'continuous' && S.humans.length === 2;
+}
+
 window.addEventListener('keydown', (e) => {
+  // Enter fires Player 2 during a 2-human continuous battle...
+  if (e.key === 'Enter' && twoHumanContinuous() && S.phase === 'continuous') {
+    humanFire(S.humans[1]);
+    return;
+  }
   // Enter activates the current screen's primary button — but if a button
   // already has focus the browser fires it natively, so don't double-press.
   if (e.key === 'Enter') {
@@ -358,23 +526,54 @@ window.addEventListener('blur', () => heldKeys.clear());
 function applyHeldKeys(dt) {
   if (heldKeys.size === 0) return;
   if (S.phase !== 'playerAim' && S.phase !== 'continuous') return;
-  if (heldKeys.has('left') || heldKeys.has('right')) {
-    let deg = +directionInput.value;
-    if (heldKeys.has('left')) deg -= DIRECTION_SPEED * dt;
-    if (heldKeys.has('right')) deg += DIRECTION_SPEED * dt;
-    setDirection(Math.round(((deg % 360) + 360) % 360));
-  }
-  if (heldKeys.has('up') || heldKeys.has('down')) {
-    let deg = +angleInput.value;
-    if (heldKeys.has('up')) deg += ELEVATION_SPEED * dt;
-    if (heldKeys.has('down')) deg -= ELEVATION_SPEED * dt;
-    setElevation(Math.round(Math.max(5, Math.min(85, deg))));
-  }
-  if (heldKeys.has('minus') || heldKeys.has('plus')) {
-    let v = +velInput.value;
-    if (heldKeys.has('minus')) v -= VELOCITY_SPEED * dt;
-    if (heldKeys.has('plus')) v += VELOCITY_SPEED * dt;
-    setVelocity(Math.round(Math.max(200, Math.min(1000, v))));
+  const two = twoHumanContinuous();
+
+  const applyAim = (tank, has) => {
+    if (has('left') || has('right')) {
+      let deg = tank.aim.dir;
+      if (has('left')) deg -= DIRECTION_SPEED * dt;
+      if (has('right')) deg += DIRECTION_SPEED * dt;
+      setTankDirection(tank, Math.round(deg));
+    }
+    if (has('up') || has('down')) {
+      let deg = tank.aim.elev;
+      if (has('up')) deg += ELEVATION_SPEED * dt;
+      if (has('down')) deg -= ELEVATION_SPEED * dt;
+      setTankElevation(tank, Math.round(Math.max(5, Math.min(85, deg))));
+    }
+  };
+  const applyPower = (tank, has) => {
+    if (has('plus') || has('minus')) {
+      let v = tank.aim.vel;
+      if (has('minus')) v -= VELOCITY_SPEED * dt;
+      if (has('plus')) v += VELOCITY_SPEED * dt;
+      setTankVelocity(tank, Math.round(Math.max(200, Math.min(1000, v))));
+    }
+  };
+
+  if (two) {
+    // Player 1: WASD + R/F (-/+). Player 2: arrows + / and ;.
+    const p1 = S.humans[0];
+    const p2 = S.humans[1];
+    if (p1.hp > 0) {
+      applyAim(p1, (k) =>
+        heldKeys.has(k) ||
+        heldKeys.has('wasd-' + k)
+      );
+      applyPower(p1, (k) => heldKeys.has(k));
+    }
+    if (p2.hp > 0) {
+      applyAim(p2, (k) => heldKeys.has('arrow-' + k));
+      applyPower(p2, (k) => heldKeys.has('p2-' + k));
+    }
+  } else {
+    // Single control set drives the tank the sliders point at.
+    const t = sliderTank();
+    if (!t || t.hp <= 0) return;
+    applyAim(t, (k) =>
+      heldKeys.has(k) || heldKeys.has('wasd-' + k) || heldKeys.has('arrow-' + k)
+    );
+    applyPower(t, (k) => heldKeys.has(k));
   }
 }
 
@@ -394,13 +593,15 @@ function fire(shooter, bearing, elevation, speed) {
     proj: Physics.launch(shooter, bearing, elevation, speed, startY),
   });
   scene3d.setTrace(null, shooter);
-  if (shooter === S.player) {
+  if (shooter.isHuman) {
     fireBtn.disabled = true;
     if (S.mode === 'turn') S.phase = 'inFlight';
   }
   setStatus(
-    shooter === S.player
-      ? 'Shot away!'
+    shooter.isHuman
+      ? shooter === S.humans[0]
+        ? 'Shot away!'
+        : `${shooter.name} fires...`
       : `${shooter.intel.label} ${shooter.personality.label} fires...`
   );
   updateTurnHighlight();
@@ -416,7 +617,7 @@ function directHit(p, t) {
 
 // Free-for-all: a shell can directly hit any living tank but its shooter.
 function findDirectHit(proj, shooter) {
-  for (const t of [S.player, ...S.cpus]) {
+  for (const t of roster()) {
     if (t === shooter || t.hp <= 0) continue;
     if (directHit(proj, t)) return t;
   }
@@ -433,7 +634,7 @@ function recordAttack(victim, from, dmg) {
 
 // Aim a CPU at its personality-chosen target and orient its turret.
 function cpuAim(cpu) {
-  const foes = [S.player, ...S.cpus].filter((t) => t !== cpu && t.hp > 0);
+  const foes = roster().filter((t) => t !== cpu && t.hp > 0);
   // Defensive fallback: aim at the field centre if no living foe remains.
   const target =
     (foes.length ? cpu.personality.pick(foes, cpu, S) : null) || { x: 0, z: 0 };
@@ -447,6 +648,31 @@ function allCpusDead() {
   return S.cpus.every((c) => c.hp <= 0);
 }
 
+// Battle ends when one side is wiped out: every human destroyed, or every CPU
+// destroyed (a pure-human battle with 0 CPUs ends when one human remains).
+// `winnerTank` names the winning human for the end screen (null = the human
+// team, or Player 1). Returns true when the game has ended.
+function checkGameOver() {
+  const humansAlive = S.humans.filter((h) => h.hp > 0);
+  if (humansAlive.length === 0) {
+    endGame(false, null);
+    return true;
+  }
+  if (S.cpus.length === 0) {
+    // Human-only battle: last tank standing wins.
+    if (humansAlive.length <= 1) {
+      endGame(true, humansAlive[0] || null);
+      return true;
+    }
+    return false;
+  }
+  if (allCpusDead()) {
+    endGame(true, humansAlive.length === 1 ? humansAlive[0] : null);
+    return true;
+  }
+  return false;
+}
+
 function finishShot(shooter) {
   const { proj } = S.shots.get(shooter);
   S.shots.delete(shooter);
@@ -454,7 +680,7 @@ function finishShot(shooter) {
 
   // Continuous mode: the CPU's cooldown restarts once its shell has landed,
   // so it "thinks" and fires again a moment later.
-  if (S.mode === 'continuous' && shooter !== S.player) scheduleCpuFire(shooter);
+  if (S.mode === 'continuous' && !shooter.isHuman) scheduleCpuFire(shooter);
 
   const hitTank = findDirectHit(proj, shooter);
   if (hitTank) {
@@ -464,32 +690,26 @@ function finishShot(shooter) {
     hitTank.hp = 0;
     updateHUD();
     scene3d.removeTank(hitTank);
-    if (hitTank === S.player) {
+    if (hitTank.isHuman && hitTank === S.humans[0]) {
       setStatus(`${shooter.name} scored a direct hit on you!`);
-      endGame(false);
+    } else if (shooter.isHuman) {
+      setStatus(`DIRECT HIT! ${hitTank.name} destroyed!`);
     } else {
       setStatus(
-        shooter === S.player
-          ? `DIRECT HIT! ${hitTank.name} destroyed!`
-          : `${shooter.name} destroyed ${hitTank.name} with a direct hit!`
+        `${shooter.name} destroyed ${hitTank.name} with a direct hit!`
       );
-      if (allCpusDead()) {
-        endGame(true);
-      } else {
-        // The kill didn't end the game: the turn must still hand over
-        // (next CPU in the salvo, or back to the player).
-        continueTurnAfter(shooter);
-      }
     }
+    // A kill only ends the game when a side is wiped out; otherwise the turn
+    // must still hand over (next tank in the salvo).
+    if (checkGameOver()) return;
+    continueTurnAfter(shooter);
     return;
   }
 
   // Splash: every living tank except the shooter within the blast radius —
-  // including other CPUs (free-for-all friendly fire).
+  // including other humans and CPUs (free-for-all friendly fire).
   scene3d.explode(proj.pos.x, proj.pos.z, 2);
-  const foes = [S.player, ...S.cpus].filter(
-    (t) => t !== shooter && t.hp > 0
-  );
+  const foes = roster().filter((t) => t !== shooter && t.hp > 0);
   const hits = [];
   for (const t of foes) {
     const dmg = Physics.splashDamage(Physics.groundDist(proj, t));
@@ -504,31 +724,25 @@ function finishShot(shooter) {
     }
     updateHUD();
     const parts = hits.map(
-      ({ t, dmg }) => `-${dmg} ${t === S.player ? 'you' : t.name}`
+      ({ t, dmg }) =>
+        `-${dmg} ${t.isHuman && t === S.humans[0] ? 'you' : t.name}`
     );
     const dead = hits.filter(({ t }) => t.hp === 0);
     setStatus(
       `Splash damage: ${parts.join(', ')}!` +
         (dead.length ? ` ${dead.map(({ t }) => t.name).join(' and ')} destroyed!` : '')
     );
-    if (S.player.hp <= 0) {
-      endGame(false);
-      return;
-    }
-    if (allCpusDead()) {
-      endGame(true);
-      return;
-    }
+    if (checkGameOver()) return;
     continueTurnAfter(shooter);
     return;
   }
 
   audio.impact();
-  if (shooter === S.player) {
+  if (shooter.isHuman) {
     if (S.mode === 'turn') {
-      setStatus('Missed! CPU returning fire...');
-      beginCpuTurns();
-    } else {
+      setStatus('Missed!');
+      continueTurnAfter(shooter);
+    } else if (shooter === S.humans[0] && slidersInPlay()) {
       fireBtn.disabled = false;
       setStatus('Missed! You can fire again.');
     }
@@ -539,65 +753,84 @@ function finishShot(shooter) {
   }
 }
 
-// After a CPU shot resolves in turn mode, hand over to the next living CPU,
-// or back to the player if the salvo is exhausted.
+// After a shot resolves, hand over. In turn mode control passes to the next
+// living tank in roster order; in continuous mode Player 1's FIRE button is
+// simply re-armed once his shell has landed.
 function continueTurnAfter(shooter) {
-  if (shooter === S.player) {
-    if (S.mode === 'turn') beginCpuTurns();
-    else fireBtn.disabled = false;
-  } else if (S.mode === 'turn') {
-    turnCpuIdx++;
-    runNextCpuTurn();
+  if (S.mode === 'turn') {
+    beginTurns(shooter);
+  } else if (shooter === S.humans[0] && slidersInPlay()) {
+    fireBtn.disabled = false;
   }
 }
 
-function nextPlayerTurn() {
-  S.phase = 'playerAim';
-  fireBtn.disabled = false;
-  setStatus('Your turn \u2014 aim with the sliders, then FIRE');
+// Turn-mode salvo: control passes to the next living combatant after
+// `afterTank` in roster order (humans first, then CPUs), wrapping back to the
+// first living human once the salvo is exhausted.
+function beginTurns(afterTank) {
+  const r = roster();
+  let i = afterTank ? r.indexOf(afterTank) + 1 : 0;
+  while (i < r.length && r[i].hp <= 0) i++;
+  if (i >= r.length) {
+    i = 0;
+    while (i < r.length && r[i].hp <= 0) i++;
+  }
+  startTurn(r[i]);
+}
+
+// Begin one tank's turn: humans aim on the shared sliders (hot-seat), CPUs
+// take their shot after a short aiming pause.
+function startTurn(tank) {
+  S.turnTank = tank;
+  if (tank.isHuman) {
+    S.phase = 'playerAim';
+    fireBtn.disabled = false;
+    syncSliders();
+    scene3d.setTankElevation(tank, tank.aim.elev);
+    setStatus(
+      tank === S.humans[0]
+        ? 'Your turn \u2014 aim with the sliders, then FIRE'
+        : `${tank.name} \u2014 aim with the sliders, then FIRE`
+    );
+  } else {
+    S.phase = 'cpuTurn';
+    setStatus(`${tank.name} is aiming...`);
+    const shot = cpuAim(tank);
+    setTimeout(() => {
+      if (S.phase !== 'cpuTurn' || S.turnTank !== tank) return;
+      fire(tank, shot.bearing, shot.elevation, shot.speed);
+    }, 900);
+  }
   updateTurnHighlight();
-}
-
-// Turn-mode CPU salvo: after the player fires, each living CPU takes a turn
-// in sequence, then control returns to the player.
-let turnCpuIdx = 0;
-
-function beginCpuTurns() {
-  S.phase = 'cpuTurn';
-  turnCpuIdx = 0;
-  runNextCpuTurn();
-}
-
-function runNextCpuTurn() {
-  // Skip any CPUs already destroyed (e.g. by friendly-fire splash).
-  while (turnCpuIdx < S.cpus.length && S.cpus[turnCpuIdx].hp <= 0) {
-    turnCpuIdx++;
-  }
-  if (turnCpuIdx >= S.cpus.length) {
-    nextPlayerTurn();
-    return;
-  }
-  const cpu = S.cpus[turnCpuIdx];
-  setStatus(`${cpu.name} is aiming...`);
-  updateTurnHighlight();
-  const shot = cpuAim(cpu);
-  setTimeout(() => {
-    if (S.phase !== 'cpuTurn') return;
-    fire(cpu, shot.bearing, shot.elevation, shot.speed);
-  }, 900);
 }
 
 function clearShots() {
   S.shots.clear();
 }
 
-function endGame(playerWon) {
+// End the battle. `playerWon` picks the win/lose styling; `winnerTank` names
+// a human champion when the last tank standing is not Player 1 (null = the
+// human team won, or Player 1 won).
+function endGame(playerWon, winnerTank = null) {
   S.phase = 'gameOver';
+  S.turnTank = null;
   updateTurnHighlight(); // no turn to mark once the battle is over
   clearShots();
   setTimeout(() => {
-    overlayText.textContent = playerWon ? 'VICTORY!' : 'YOU WERE DEFEATED';
-    overlayText.className = playerWon ? 'win' : 'lose';
+    let text;
+    let cls;
+    if (!playerWon) {
+      text = 'YOU WERE DEFEATED';
+      cls = 'lose';
+    } else if (winnerTank && winnerTank !== S.humans[0]) {
+      text = `${winnerTank.name} WINS!`;
+      cls = 'win';
+    } else {
+      text = 'VICTORY!';
+      cls = 'win';
+    }
+    overlayText.textContent = text;
+    overlayText.className = cls;
     overlay.classList.remove('hidden');
     if (playerWon) burst();
   }, 700);
@@ -631,13 +864,15 @@ function updateContinuousFiring() {
 function showModeSelect() {
   S.mode = null;
   S.phase = 'menu';
+  S.turnTank = null;
   document.body.classList.remove('in-game'); // menu screens: battlefield only
+  document.body.classList.remove('two-human'); // legends back to the default
   openOptionsBtn.classList.add('hidden');
   clearShots();
   fireBtn.disabled = true;
   overlay.classList.add('hidden');
   modeOverlay.classList.remove('hidden');
-  buildCpuHud(S.cpus.length, false); // hide personalities again on the menu
+  buildFoeHud(false); // hide personalities again on the menu
   updateTurnHighlight(); // menu has no active turn
   setStatus('Pick a mode to start');
 }
@@ -649,15 +884,17 @@ function exitToTitle() {
   clearShots();
   S.mode = null;
   S.phase = 'menu';
+  S.turnTank = null;
   overlay.classList.add('hidden');
   modeOverlay.classList.add('hidden');
   openOptionsBtn.classList.add('hidden'); // reappears once the splash is dismissed
   fireBtn.disabled = true;
   newWind(S.windMode);
   rebuildField(false); // fresh preview field for the title backdrop
-  syncDirectionSlider();
+  syncSliders();
   splashOverlay.classList.remove('dismissed');
   document.body.classList.remove('in-game');
+  document.body.classList.remove('two-human');
 }
 
 // Rebuild terrain and tanks from the current picker selections. Used for
@@ -666,28 +903,26 @@ function exitToTitle() {
 function rebuildField(reveal) {
   // Fresh HP so the menu preview's floating cards never show a stale score
   // from a finished game.
-  S.player.hp = 100;
+  for (const h of S.humans) h.hp = 100;
   // Wipe last battle's shell/trail/trace visuals before the tanks are
-  // replaced — the old CPU objects are discarded, and their traces would
+  // replaced — the old tank objects are discarded, and their traces would
   // otherwise linger on the field.
   scene3d.clearShotVisuals();
-  scene3d.removeTank(S.player);
-  for (const c of S.cpus) scene3d.removeTank(c);
+  for (const t of roster()) scene3d.removeTank(t);
   S.heightFn = makeTerrain(S.terrainType);
   scene3d.setTerrain(S.heightFn);
-  makeCpus(S.cpuCount);
-  buildCpuHud(S.cpuCount, reveal);
+  makeHumans(S.humanCount);
+  makeCpus(cpuSlots());
+  buildFoeHud(reveal);
   placeTanks();
-  scene3d.addTank(S.player, S.player.x, S.player.z, 0x2dd4bf);
-  S.cpus.forEach((c, i) =>
-    scene3d.addTank(c, c.x, c.z, CPU_COLORS[i % CPU_COLORS.length])
-  );
-  scene3d.setTankTransform(S.player);
-  for (const c of S.cpus) {
-    scene3d.setTankTransform(c);
-    scene3d.setTrace(null, c);
+  for (const t of roster()) {
+    scene3d.addTank(t, t.x, t.z, t.colorHex);
+    scene3d.setTankTransform(t);
+    scene3d.setTankElevation(t, t.aim.elev);
+    scene3d.setTrace(null, t);
   }
-  scene3d.setTrace(null, S.player);
+  // Keep the sliders tracking the freshly placed tanks.
+  syncSliders();
   // Battle UI (the floating name/health cards) stays hidden on preview
   // fields — startGame() reveals them once the battle actually begins.
   setCardsVisible(false);
@@ -698,10 +933,10 @@ function startGame(mode) {
   document.body.classList.add('in-game'); // HUD + aiming controls appear with the battle
   modeOverlay.classList.add('hidden');
   newWind(S.windMode);
-  S.player.hp = 100;
   S.attacks.clear(); // fresh damage memory each game
-  // Rebuild the field for the selected terrain and CPU count. Tanks killed
-  // in a previous game are gone from the scene, so recreate them all.
+  // Rebuild the field for the selected terrain, human count, and CPU count.
+  // Tanks killed in a previous game are gone from the scene, so recreate
+  // them all.
   rebuildField(true); // personalities revealed once the battle starts
   // Stop the menu spin and rotate the field so the player's tank — placed at
   // a random angle each game — sits near the bottom of the screen. The camera
@@ -712,11 +947,20 @@ function startGame(mode) {
   scene3d.scene.rotation.y =
     Math.atan2(S.player.z, S.player.x) - CAM_AZIMUTH;
   setCardsVisible(true); // battle UI appears with the battle
-  syncDirectionSlider();
   fireBtn.disabled = false;
   updateHUD();
-  const foeText =
-    S.cpuCount === 1 ? 'the CPU' : `${S.cpuCount} CPUs — free-for-all`;
+  // 2-human continuous: keyboard-only battle — the control panel hides and
+  // the two key legends take its place.
+  const two = twoHumanContinuous();
+  document.body.classList.toggle('two-human', two);
+  updateKeyLegends();
+  updateAimReadouts();
+  // Roster summary for the opening status line: extra humans first, then CPUs.
+  const bits = [];
+  if (S.humans.length > 1) bits.push(`${S.humans.length} players`);
+  if (S.cpus.length === 1) bits.push('the CPU');
+  else if (S.cpus.length > 1) bits.push(`${S.cpus.length} CPUs`);
+  const foeText = bits.length ? bits.join(' + ') : 'the field';
   if (mode === 'continuous') {
     S.phase = 'continuous';
     setStatus(`Continuous mode — fire whenever you are! vs ${foeText}`);
@@ -724,7 +968,9 @@ function startGame(mode) {
     // land all at once.
     S.cpus.forEach((c) => scheduleCpuFire(c));
   } else {
+    S.turnTank = S.humans[0];
     S.phase = 'playerAim';
+    syncSliders();
     setStatus(`Turn-based vs ${foeText} — aim with the sliders, then FIRE`);
   }
   updateTurnHighlight();
@@ -764,7 +1010,7 @@ function frame(ts) {
   // Continuous mode: let each CPU fire independently once its cooldown is up.
   updateContinuousFiring();
 
-  for (const shooter of [S.player, ...S.cpus]) {
+  for (const shooter of roster()) {
     const shot = S.shots.get(shooter);
     if (shot && !shot.proj.done) {
       Physics.step(shot.proj, dt, S.wind, S.heightFn);
@@ -786,21 +1032,63 @@ window.addEventListener('resize', onResize);
 
 onResize();
 updateHUD();
+// Battle-options Exit button (top right): back to the title screen. No
+// battle is in progress on this screen, so no confirmation is needed.
+document.getElementById('mode-exit').addEventListener('click', exitToTitle);
+
 // The mode buttons (Turn-Based / Continuous) plus the wind, CPU-count, and
 // terrain pickers all feed into one big Start Battle button.
 document.getElementById('start-battle').addEventListener('click', () => {
   startGame(S.gameMode);
 });
 
-// Game mode picked on the mode screen.
+// Game mode picked on the mode screen. Switching modes can change the
+// human-player ceiling (4 in Turn-Based, 2 in Continuous), so the pickers
+// are re-clamped and the preview field refreshed.
 document.querySelectorAll('.mode-btn').forEach((btn) => {
   btn.addEventListener('click', () => {
     document.querySelectorAll('.mode-btn').forEach((b) =>
       b.classList.toggle('active', b === btn)
     );
     S.gameMode = btn.dataset.mode;
+    clampPickers();
+    rebuildField(false);
   });
 });
+
+// Human player count (1–4; 1–2 in continuous mode) picked on the mode
+// screen; refreshes the preview field behind the overlay. Extra humans
+// replace CPUs one-for-one, and 2+ humans unlock the CPU "0" option.
+document.querySelectorAll('.human-btn').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('.human-btn').forEach((b) =>
+      b.classList.toggle('active', b === btn)
+    );
+    S.humanCount = +btn.dataset.count;
+    clampPickers();
+    rebuildField(false);
+  });
+});
+
+// Keep both count pickers legal for the chosen mode: continuous seats at
+// most 2 humans, and 0 CPUs is only offered — and only kept — with 2+
+// humans. Reflects the (possibly clamped) selections on the buttons.
+function clampPickers() {
+  const max = MAX_HUMANS[S.gameMode];
+  if (S.humanCount > max) S.humanCount = max;
+  if (S.cpuCount === 0 && S.humanCount < 2) S.cpuCount = 1;
+  document.querySelectorAll('.human-btn').forEach((b) => {
+    const n = +b.dataset.count;
+    b.disabled = n > max;
+    b.classList.toggle('active', n === S.humanCount);
+  });
+  document
+    .querySelector('.cpu-btn.zero-btn')
+    .classList.toggle('hidden', S.humanCount < 2);
+  document.querySelectorAll('.cpu-btn').forEach((b) => {
+    b.classList.toggle('active', +b.dataset.count === S.cpuCount);
+  });
+}
 
 // CPU player count (1–7) picked on the mode screen; refreshes the preview
 // field behind the overlay.

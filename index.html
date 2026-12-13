@@ -18,7 +18,7 @@
 <main id="wrap">
   <header id="hud">
     <div id="you-side">
-      <span class="name">YOU</span>
+      <span class="name" id="p1-name">YOU</span>
       <div class="hpbar"><div id="hp-player" class="hpfill"></div></div>
     </div>
     <div id="status">Your turn &mdash; aim with the sliders, then FIRE</div>
@@ -36,6 +36,7 @@
       </div>
     </div>
     <div id="mode-overlay" class="hidden">
+      <button id="mode-exit">Exit</button>
       <div id="mode-title">Battle Options</div>
       <div id="mode-row">
         <span>Mode</span>
@@ -44,9 +45,19 @@
           <button class="count-btn mode-btn active" data-mode="continuous">Continuous</button>
         </div>
       </div>
+      <div id="human-count-row">
+        <span>Human players</span>
+        <div class="count-buttons">
+          <button class="count-btn human-btn active" data-count="1">1</button>
+          <button class="count-btn human-btn" data-count="2">2</button>
+          <button class="count-btn human-btn" data-count="3">3</button>
+          <button class="count-btn human-btn" data-count="4">4</button>
+        </div>
+      </div>
       <div id="cpu-count-row">
         <span>CPU players</span>
         <div class="count-buttons">
+          <button class="count-btn cpu-btn zero-btn hidden" data-count="0">0</button>
           <button class="count-btn cpu-btn" data-count="1">1</button>
           <button class="count-btn cpu-btn" data-count="2">2</button>
           <button class="count-btn cpu-btn active" data-count="3">3</button>
@@ -86,32 +97,52 @@
     <button id="open-options" class="hidden">Battle Options</button>
     <div id="splash-overlay">
       <div id="splash-title">Artillery Duel 3D</div>
-      <div id="splash-tagline">Free-for-all artillery against up to 7 CPUs</div>
+      <div id="splash-tagline">Free-for-all artillery — hot-seat humans and up to 7 CPUs</div>
       <button id="splash-enter">Enter</button>
     </div>
   </div>
 
   <!-- Keyboard cheat sheet, bottom-left: keycaps drawn in their physical
        layout (WASD and arrow clusters, action keys below). Shown only while
-       a battle is actually in progress. -->
+       a battle is actually in progress. In 2-human continuous mode the panel
+       becomes Player 1's legend (WASD + R/F + Space only) and a mirrored
+       Player 2 legend appears bottom-right (arrows + / ; + Enter). -->
   <div id="key-legend" aria-hidden="true">
+    <div class="legend-title" id="legend-title-p1">Keys</div>
     <div class="clusters">
-      <div class="cluster">
+      <div class="cluster" id="legend-cluster-wasd">
         <div class="key-row"><kbd>W</kbd></div>
         <div class="key-row"><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd></div>
       </div>
-      <div class="cluster">
+      <div class="cluster" id="legend-cluster-arrows">
         <div class="key-row"><kbd>&uarr;</kbd></div>
         <div class="key-row"><kbd>&larr;</kbd><kbd>&darr;</kbd><kbd>&rarr;</kbd></div>
       </div>
     </div>
     <span class="cluster-label">aim &amp; angle</span>
-    <div class="actions">
+    <div class="actions" id="legend-actions-p1">
       <div><kbd class="wide">Space</kbd> fire</div>
       <div><kbd>R</kbd><kbd>F</kbd> power <span class="alt">or &minus;/+</span></div>
-      <div><kbd class="wide">Enter</kbd> start</div>
+      <div id="legend-enter-row"><kbd class="wide">Enter</kbd> start</div>
       <div><kbd class="wide">Esc</kbd> back</div>
     </div>
+    <div class="aim-readout" id="aim-readout-p1"></div>
+  </div>
+
+  <!-- Player 2 legend: bottom-right mirror, shown only in 2-human continuous
+       mode, where Player 2 steers with the arrows and fires with Enter. -->
+  <div id="key-legend-p2" class="hidden" aria-hidden="true">
+    <div class="legend-title">Player 2</div>
+    <div class="cluster">
+      <div class="key-row"><kbd>&uarr;</kbd></div>
+      <div class="key-row"><kbd>&larr;</kbd><kbd>&darr;</kbd><kbd>&rarr;</kbd></div>
+    </div>
+    <span class="cluster-label">aim &amp; angle</span>
+    <div class="actions">
+      <div><kbd class="wide">Enter</kbd> fire</div>
+      <div><kbd>/</kbd><kbd>;</kbd> power</div>
+    </div>
+    <div class="aim-readout" id="aim-readout-p2"></div>
   </div>
 
   <footer id="controls">

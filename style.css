@@ -229,6 +229,32 @@ body.in-game #hud { display: flex; }
 
 #mode-overlay.hidden { display: none; }
 
+/* Exit button riding the top-right corner of the battle-options screen:
+   returns to the title screen. No battle is in progress here, so it goes
+   straight there without the in-game confirmation step. Styled like the
+   in-game HUD exit button. */
+#mode-exit {
+  position: absolute;
+  top: 14px;
+  right: 14px;
+  padding: 8px 16px;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 1px;
+  text-transform: uppercase;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: rgba(16, 24, 39, 0.72);
+  color: var(--dim);
+  cursor: pointer;
+  backdrop-filter: blur(4px);
+}
+
+#mode-exit:hover {
+  color: var(--text);
+  border-color: var(--dim);
+}
+
 /* ---- Exit confirmation ---- */
 /* A scrim over the battlefield, same layer as the other overlays — only
    reachable during play, since the end/options screens cover the HUD. */
@@ -291,9 +317,11 @@ body.in-game #hud { display: flex; }
   letter-spacing: 2px;
 }
 
-/* Option rows on the battle-options screen (mode, wind, CPU count, terrain). */
+/* Option rows on the battle-options screen (mode, human count, CPU count,
+   wind, terrain). */
 #wind-row,
 #mode-row,
+#human-count-row,
 #cpu-count-row,
 #terrain-row {
   display: flex;
@@ -338,7 +366,10 @@ body.in-game #hud { display: flex; }
   cursor: pointer;
 }
 
-.count-btn:hover { filter: brightness(1.2); }
+.count-btn:hover:not(:disabled) { filter: brightness(1.2); }
+
+/* Pickers above a mode's ceiling (e.g. 3–4 humans in Continuous) gray out. */
+.count-btn:disabled { opacity: 0.35; cursor: default; }
 
 .count-btn.active {
   background: var(--accent);
@@ -488,6 +519,11 @@ body.in-game #hud { display: flex; }
 
 body.in-game #controls { display: flex; }
 
+/* 2-human continuous battles are keyboard-only: the slider/FIRE panel is
+   hidden for everyone and the two key legends take its place. Placed after
+   the in-game rule so it wins at equal specificity. */
+body.two-human #controls { display: none; }
+
 #controls .sliders {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
@@ -557,28 +593,55 @@ body.in-game #controls { display: flex; }
 
 body.in-game #key-legend { display: flex; }
 
-/* Battle UI never shows outside a live battle: the legend is gated off the
+/* Battle UI never shows outside a live battle: the legends are gated off the
    title and battle-options screens by body.in-game, and hidden again whenever
    a modal screen (game over, exit confirmation) covers the field. */
 body:has(#overlay:not(.hidden)) #key-legend,
-body:has(#exit-confirm:not(.hidden)) #key-legend { display: none; }
+body:has(#exit-confirm:not(.hidden)) #key-legend,
+body:has(#overlay:not(.hidden)) #key-legend-p2,
+body:has(#exit-confirm:not(.hidden)) #key-legend-p2 { display: none; }
+
+/* Player 2's legend: a bottom-right mirror of the main one, shown only in
+   2-human continuous mode (its visibility is toggled in JS; the .hidden
+   class and the in-game gate keep it away otherwise). */
+#key-legend-p2 {
+  position: absolute;
+  right: 14px;
+  bottom: 14px;
+  z-index: 10;
+  display: none;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  background: rgba(16, 24, 39, 0.5);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 12px 16px;
+  backdrop-filter: blur(4px);
+  pointer-events: none;
+}
+
+body.in-game #key-legend-p2:not(.hidden) { display: flex; }
 
 #key-legend .clusters {
   display: flex;
   gap: 22px;
 }
 
-#key-legend .cluster {
+#key-legend .cluster,
+#key-legend-p2 .cluster {
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: 4px;
 }
 
-#key-legend .key-row { display: flex; gap: 4px; }
+#key-legend .key-row,
+#key-legend-p2 .key-row { display: flex; gap: 4px; }
 
 /* Keycaps: raised look via a thicker bottom border. */
-#key-legend kbd {
+#key-legend kbd,
+#key-legend-p2 kbd {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -595,16 +658,28 @@ body:has(#exit-confirm:not(.hidden)) #key-legend { display: none; }
   border-radius: 6px;
 }
 
-#key-legend kbd.wide { min-width: 48px; }
+#key-legend kbd.wide,
+#key-legend-p2 kbd.wide { min-width: 48px; }
 
-#key-legend .cluster-label {
+/* Panel heading ("Keys", "Player 1", "Player 2"). */
+.legend-title {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 1px;
+  text-transform: uppercase;
+  color: var(--text);
+}
+
+#key-legend .cluster-label,
+#key-legend-p2 .cluster-label {
   font-size: 10px;
   letter-spacing: 1px;
   text-transform: uppercase;
   color: var(--dim);
 }
 
-#key-legend .actions {
+#key-legend .actions,
+#key-legend-p2 .actions {
   display: grid;
   grid-template-columns: auto auto;
   gap: 6px 18px;
@@ -612,11 +687,23 @@ body:has(#exit-confirm:not(.hidden)) #key-legend { display: none; }
   color: var(--dim);
 }
 
-#key-legend .actions > div {
+#key-legend .actions > div,
+#key-legend-p2 .actions > div {
   display: flex;
   align-items: center;
   gap: 6px;
 }
+
+/* Live aim readout (direction · angle · velocity) under each legend panel,
+   shown only in 2-human continuous mode where nobody has sliders. */
+.aim-readout {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--text);
+  white-space: nowrap;
+}
+
+.aim-readout:empty { display: none; }
 
 /* Secondary-key note in the actions grid (e.g. "or −/+" beside R/F). */
 #key-legend .alt {
