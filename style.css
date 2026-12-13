@@ -26,11 +26,9 @@ body {
 }
 
 /* ---- HUD ---- */
-/* Splash mode: the title screen shows nothing but the battlefield, so the
-   HUD and the aiming controls stay hidden — they would otherwise show
-   through the splash's translucent backdrop. */
-body.splash-mode #hud { display: none; }
-body.splash-mode #controls { display: none; }
+/* Gameplay-only UI: the HUD and the aiming controls are hidden by default
+   and shown only while a battle is in progress (body.in-game), so the title
+   screen and the menu screens show nothing but the battlefield. */
 
 /* Floats over the game at the top. pointer-events:none keeps it purely
    informational so orbit-dragging and aiming clicks pass through it. */
@@ -40,10 +38,35 @@ body.splash-mode #controls { display: none; }
   left: 12px;
   right: 12px;
   z-index: 10;
-  display: flex;
+  display: none;
   align-items: flex-start;
   gap: 16px;
   pointer-events: none;
+}
+
+body.in-game #hud { display: flex; }
+
+/* Exit button: rides at the end of the HUD row, so it shares the HUD's
+   in-game-only visibility. pointer-events:auto opts it back in despite the
+   HUD's pointer-events:none. */
+#hud #exit {
+  pointer-events: auto;
+  padding: 8px 16px;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 1px;
+  text-transform: uppercase;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: rgba(16, 24, 39, 0.72);
+  color: var(--dim);
+  cursor: pointer;
+  backdrop-filter: blur(4px);
+}
+
+#hud #exit:hover {
+  color: var(--text);
+  border-color: var(--dim);
 }
 
 /* The two HUD halves are translucent panels so the bars stay readable
@@ -205,6 +228,62 @@ body.splash-mode #controls { display: none; }
 }
 
 #mode-overlay.hidden { display: none; }
+
+/* ---- Exit confirmation ---- */
+/* A scrim over the battlefield, same layer as the other overlays — only
+   reachable during play, since the end/options screens cover the HUD. */
+#exit-confirm {
+  z-index: 20;
+  position: absolute;
+  inset: 0;
+  background: rgba(7, 11, 20, 0.82);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+}
+
+#exit-confirm-title {
+  font-size: 26px;
+  font-weight: 800;
+  letter-spacing: 2px;
+}
+
+#exit-confirm-note {
+  font-size: 14px;
+  letter-spacing: 1px;
+  color: var(--dim);
+}
+
+#exit-yes {
+  padding: 10px 26px;
+  font-size: 16px;
+  font-weight: 800;
+  letter-spacing: 1px;
+  border: none;
+  border-radius: 8px;
+  background: var(--accent);
+  color: #1a1a1a;
+  cursor: pointer;
+  box-shadow: 0 0 18px rgba(251, 191, 36, 0.35);
+}
+
+#exit-yes:hover { filter: brightness(1.1); }
+
+#exit-no {
+  padding: 10px 26px;
+  font-size: 16px;
+  font-weight: 700;
+  letter-spacing: 1px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #1e293b;
+  color: var(--text);
+  cursor: pointer;
+}
+
+#exit-no:hover { filter: brightness(1.2); }
 
 #mode-title {
   font-size: 26px;
@@ -387,7 +466,8 @@ body.splash-mode #controls { display: none; }
 #open-options:hover { filter: brightness(1.1); }
 
 /* ---- Controls ---- */
-/* Aiming panel floats over the game at the bottom centre. */
+/* Aiming panel floats over the game at the bottom centre — gameplay-only,
+   hidden outside a battle (see body.in-game above). */
 #controls {
   position: absolute;
   bottom: 14px;
@@ -395,7 +475,7 @@ body.splash-mode #controls { display: none; }
   transform: translateX(-50%);
   z-index: 10;
   width: min(720px, 92vw);
-  display: flex;
+  display: none;
   flex-direction: column;
   align-items: center;
   gap: 10px;
@@ -405,6 +485,8 @@ body.splash-mode #controls { display: none; }
   padding: 10px 16px;
   backdrop-filter: blur(4px);
 }
+
+body.in-game #controls { display: flex; }
 
 #controls .sliders {
   display: grid;

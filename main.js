@@ -19,9 +19,11 @@ const audio = new AudioEngine();
 // unlocks the audio context.
 const splashOverlay = document.getElementById('splash-overlay');
 const openOptionsBtn = document.getElementById('open-options');
-// Splash mode: hide the HUD and the aiming controls (via body class) and the
-// above-tank cards so the title screen shows nothing but the battlefield.
-document.body.classList.add('splash-mode');
+// The in-game UI (HUD, aiming controls, and the floating name/health card)
+// stays hidden until an actual battle begins: body.in-game is toggled in
+// startGame(), showModeSelect(), and exitToTitle(), and the card is hidden by
+// every rebuildField() preview and revealed only by startGame(). The title
+// screen and the menu screens therefore show nothing but the battlefield.
 function setCardsVisible(visible) {
   for (const entry of scene3d.tankMeshes.values()) {
     entry.card.sprite.visible = visible;
@@ -30,13 +32,25 @@ function setCardsVisible(visible) {
 document.getElementById('splash-enter').addEventListener('click', () => {
   audio.unlock();
   splashOverlay.classList.add('dismissed');
-  document.body.classList.remove('splash-mode');
-  setCardsVisible(true);
   openOptionsBtn.classList.remove('hidden');
 });
 openOptionsBtn.addEventListener('click', () => {
   openOptionsBtn.classList.add('hidden');
   showModeSelect();
+});
+
+// Exit button: raises the confirmation overlay; backing out just hides it.
+const exitBtn = document.getElementById('exit');
+const exitConfirm = document.getElementById('exit-confirm');
+exitBtn.addEventListener('click', () => {
+  exitConfirm.classList.remove('hidden');
+});
+document.getElementById('exit-no').addEventListener('click', () => {
+  exitConfirm.classList.add('hidden');
+});
+document.getElementById('exit-yes').addEventListener('click', () => {
+  exitConfirm.classList.add('hidden');
+  exitToTitle();
 });
 
 const statusEl = document.getElementById('status');
@@ -213,7 +227,6 @@ function makeCpus(n) {
 // exists from the start so the flagpole reacts to the wind picker live.
 newWind(S.windMode);
 rebuildField(false);
-setCardsVisible(false); // title screen: cards stay hidden until dismissed
 syncDirectionSlider();
 
 function setStatus(txt) {
@@ -519,6 +532,7 @@ function scheduleCpuFire() {
 function showModeSelect() {
   S.mode = null;
   S.phase = 'menu';
+  document.body.classList.remove('in-game'); // menu screens: battlefield only
   openOptionsBtn.classList.add('hidden');
   if (cpuTimer) {
     clearTimeout(cpuTimer);
@@ -531,6 +545,28 @@ function showModeSelect() {
   buildCpuHud(S.cpus.length, false); // hide personalities again on the menu
   updateTurnHighlight(); // menu has no active turn
   setStatus('Pick a mode to start');
+}
+
+// Abandon whatever is on screen and bring the title screen back over a fresh
+// preview field — the same state the page starts in. The splash's Enter
+// button re-opens the gateway to Battle Options from here.
+function exitToTitle() {
+  if (cpuTimer) {
+    clearTimeout(cpuTimer);
+    cpuTimer = null;
+  }
+  S.shots.clear();
+  S.mode = null;
+  S.phase = 'menu';
+  overlay.classList.add('hidden');
+  modeOverlay.classList.add('hidden');
+  openOptionsBtn.classList.add('hidden'); // reappears once the splash is dismissed
+  fireBtn.disabled = true;
+  newWind(S.windMode);
+  rebuildField(false); // fresh preview field for the title backdrop
+  syncDirectionSlider();
+  splashOverlay.classList.remove('dismissed');
+  document.body.classList.remove('in-game');
 }
 
 // Rebuild terrain and tanks from the current picker selections. Used for
@@ -561,10 +597,14 @@ function rebuildField(reveal) {
     scene3d.setTrace(null, c);
   }
   scene3d.setTrace(null, S.player);
+  // Battle UI (the floating name/health cards) stays hidden on preview
+  // fields — startGame() reveals them once the battle actually begins.
+  setCardsVisible(false);
 }
 
 function startGame(mode) {
   S.mode = mode;
+  document.body.classList.add('in-game'); // HUD + aiming controls appear with the battle
   modeOverlay.classList.add('hidden');
   scene3d.scene.rotation.y = 0; // stop the menu spin; align with slider bearings
   newWind(S.windMode);
@@ -573,6 +613,7 @@ function startGame(mode) {
   // Rebuild the field for the selected terrain and CPU count. Tanks killed
   // in a previous game are gone from the scene, so recreate them all.
   rebuildField(true); // personalities revealed once the battle starts
+  setCardsVisible(true); // battle UI appears with the battle
   syncDirectionSlider();
   fireBtn.disabled = false;
   updateHUD();
@@ -598,13 +639,11 @@ function frame(ts) {
   );
   last = ts;
 
-  // While a menu screen is up — Battle Options, or the splash still over
-  // the field — the preview turns slowly around the flagpole. In play the
-  // field sits still at bearing 0 so slider angles match the world.
-  const menuUp =
-    !modeOverlay.classList.contains('hidden') ||
-    !splashOverlay.classList.contains('dismissed');
-  if (menuUp) {
+  // The preview turns slowly around the flagpole on every menu screen — the
+  // splash, the gateway, and Battle Options alike. The spin only stops when
+  // a battle actually starts (phase leaves 'menu'), so the field sits still
+  // at bearing 0 and slider angles match the world.
+  if (S.phase === 'menu') {
     scene3d.scene.rotation.y += dt * 0.12;
   }
 

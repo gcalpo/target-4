@@ -23,6 +23,7 @@
     </div>
     <div id="status">Your turn &mdash; aim with the sliders, then FIRE</div>
     <div id="cpus"></div>
+    <button id="exit">Exit</button>
   </header>
 
   <div id="stage">
@@ -43,14 +44,6 @@
           <button class="count-btn mode-btn active" data-mode="continuous">Continuous</button>
         </div>
       </div>
-      <div id="wind-row">
-        <span>Wind</span>
-        <div class="count-buttons">
-          <button class="count-btn wind-btn" data-wind="none">None</button>
-          <button class="count-btn wind-btn" data-wind="steady">Steady</button>
-          <button class="count-btn wind-btn active" data-wind="shifting">Shifting</button>
-        </div>
-      </div>
       <div id="cpu-count-row">
         <span>CPU players</span>
         <div class="count-buttons">
@@ -63,6 +56,14 @@
           <button class="count-btn cpu-btn" data-count="7">7</button>
         </div>
       </div>
+      <div id="wind-row">
+        <span>Wind</span>
+        <div class="count-buttons">
+          <button class="count-btn wind-btn" data-wind="none">None</button>
+          <button class="count-btn wind-btn" data-wind="steady">Steady</button>
+          <button class="count-btn wind-btn active" data-wind="shifting">Shifting</button>
+        </div>
+      </div>
       <div id="terrain-row">
         <span>Terrain</span>
         <div class="count-buttons">
@@ -73,6 +74,14 @@
         </div>
       </div>
       <button id="start-battle">Start Battle</button>
+    </div>
+    <div id="exit-confirm" class="hidden">
+      <div id="exit-confirm-title">Return to the title screen?</div>
+      <div id="exit-confirm-note">The current battle will be abandoned.</div>
+      <div class="overlay-buttons">
+        <button id="exit-yes">Exit</button>
+        <button id="exit-no">Keep playing</button>
+      </div>
     </div>
     <button id="open-options" class="hidden">Battle Options</button>
     <div id="splash-overlay">
