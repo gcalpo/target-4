@@ -103,8 +103,9 @@ const HUMAN_COLORS = [
   0x34d399, // emerald
   0xf1f5f9, // white
 ];
-// Human-player ceiling per mode: Turn-Based seats up to 4, Continuous up to 2.
-const MAX_HUMANS = { turn: 4, continuous: 2 };
+// Human-player ceiling per mode: Turn-Based seats up to 4, Continuous up to 2,
+// Demo seats none (a pure CPU spectator battle).
+const MAX_HUMANS = { turn: 4, continuous: 2, demo: 0 };
 // Total combatants (humans + CPUs) never exceeds 8: the CPU picker hides
 // options that would break the cap (e.g. 7 CPUs with 2 humans).
 const MAX_TOTAL_PLAYERS = 8;
@@ -128,7 +129,7 @@ const S = {
   wind: null, // { angle, strength } — strength kept hidden from the player
   terrainType: 'hills', // picked on the mode screen: flat | hills | mountains | peaks
   windMode: 'shifting', // picked on the mode screen: none | steady | shifting
-  gameMode: 'continuous', // picked on the mode screen: turn | continuous
+  gameMode: 'continuous', // picked on the mode screen: turn | continuous | demo
   heightFn: makeTerrain('hills'), // terrain height sampler, rebuilt each game
 };
 
@@ -205,10 +206,12 @@ function sliderTank() {
   return S.humans[0];
 }
 
-// Sliders are only in play outside 2-human continuous mode, where both
-// players are keyboard-only and the control panel is hidden.
+// Sliders are only in play when humans are actually on screen: not in
+// 2-human continuous mode (keyboard-only), and never in demo (no humans).
 function slidersInPlay() {
-  return !(S.mode === 'continuous' && S.humans.length === 2);
+  return (
+    S.humans.length > 0 && !(S.mode === 'continuous' && S.humans.length === 2)
+  );
 }
 
 // CSS gradient matching a tank color (brightened second stop so the bars
@@ -655,10 +658,20 @@ function allCpusDead() {
 
 // Battle ends when one side is wiped out: every human destroyed, or every CPU
 // destroyed (a pure-human battle with 0 CPUs ends when one human remains).
-// `winnerTank` names the winning human for the end screen (null = the human
+// A demo has no humans at all: it ends when one CPU is left standing.
+// `winnerTank` names the winning tank for the end screen (null = the human
 // team, or Player 1). Returns true when the game has ended.
 function checkGameOver() {
   const humansAlive = S.humans.filter((h) => h.hp > 0);
+  if (S.humans.length === 0) {
+    // Demo: last CPU standing wins (null if they annihilated each other).
+    const alive = S.cpus.filter((c) => c.hp > 0);
+    if (alive.length <= 1) {
+      endGame(true, alive[0] || null);
+      return true;
+    }
+    return false;
+  }
   if (humansAlive.length === 0) {
     endGame(false, null);
     return true;
@@ -683,9 +696,11 @@ function finishShot(shooter) {
   S.shots.delete(shooter);
   scene3d.setTrace(proj.points, shooter); // persistent trace of the shot
 
-  // Continuous mode: the CPU's cooldown restarts once its shell has landed,
-  // so it "thinks" and fires again a moment later.
-  if (S.mode === 'continuous' && !shooter.isHuman) scheduleCpuFire(shooter);
+  // Continuous-style battles (Continuous mode and the CPU-only Demo): the
+  // CPU's cooldown restarts once its shell has landed, so it "thinks" and
+  // fires again a moment later.
+  if (!shooter.isHuman && (S.mode === 'continuous' || S.mode === 'demo'))
+    scheduleCpuFire(shooter);
 
   const hitTank = findDirectHit(proj, shooter);
   if (hitTank) {
@@ -831,13 +846,16 @@ function endGame(playerWon, winnerTank = null) {
       text = `${winnerTank.name} WINS!`;
       cls = 'win';
     } else {
-      text = 'VICTORY!';
+      // No champion to name: a human team / Player 1 win, or demo CPUs that
+      // annihilated each other.
+      text = S.humans.length === 0 ? 'DEMO OVER' : 'VICTORY!';
       cls = 'win';
     }
     overlayText.textContent = text;
     overlayText.className = cls;
     overlay.classList.remove('hidden');
-    if (playerWon) burst();
+    // Confetti celebrates human victories only — a CPU-only demo stays quiet.
+    if (playerWon && S.humans.length > 0) burst();
   }, 700);
 }
 
@@ -872,6 +890,7 @@ function showModeSelect() {
   S.turnTank = null;
   document.body.classList.remove('in-game'); // menu screens: battlefield only
   document.body.classList.remove('two-human'); // legends back to the default
+  document.body.classList.remove('demo');
   openOptionsBtn.classList.add('hidden');
   clearShots();
   fireBtn.disabled = true;
@@ -901,6 +920,7 @@ function exitToTitle() {
   splashOverlay.classList.remove('dismissed');
   document.body.classList.remove('in-game');
   document.body.classList.remove('two-human');
+  document.body.classList.remove('demo');
 }
 
 // Rebuild terrain and tanks from the current picker selections. Used for
@@ -945,21 +965,24 @@ function startGame(mode) {
   // Tanks killed in a previous game are gone from the scene, so recreate
   // them all.
   rebuildField(true); // personalities revealed once the battle starts
-  // Stop the menu spin and rotate the field so the player's tank — placed at
+  // Stop the menu spin and rotate the field so the lead tank — placed at
   // a random angle each game — sits near the bottom of the screen. The camera
   // looks at the origin from (-120, 820, 1080), so the bottom of the screen
   // is that camera azimuth; a scene rotation of θ shifts every world azimuth
-  // by −θ, hence θ = playerAngle − cameraAngle.
+  // by −θ, hence θ = tankAngle − cameraAngle. Demo has no humans, so the
+  // first CPU leads.
   const CAM_AZIMUTH = Math.atan2(1080, -120);
-  scene3d.scene.rotation.y =
-    Math.atan2(S.player.z, S.player.x) - CAM_AZIMUTH;
+  const focus = S.humans[0] || S.cpus[0];
+  scene3d.scene.rotation.y = Math.atan2(focus.z, focus.x) - CAM_AZIMUTH;
   setCardsVisible(true); // battle UI appears with the battle
   fireBtn.disabled = false;
   updateHUD();
   // 2-human continuous: keyboard-only battle — the control panel hides and
-  // the two key legends take its place.
+  // the two key legends take its place. Demo: no humans at all — the control
+  // panel and both legends hide too (body.demo).
   const two = twoHumanContinuous();
   document.body.classList.toggle('two-human', two);
+  document.body.classList.toggle('demo', mode === 'demo');
   updateKeyLegends();
   updateAimReadouts();
   // Roster summary for the opening status line: extra humans first, then CPUs.
@@ -968,7 +991,17 @@ function startGame(mode) {
   if (S.cpus.length === 1) bits.push('the CPU');
   else if (S.cpus.length > 1) bits.push(`${S.cpus.length} CPUs`);
   const foeText = bits.length ? bits.join(' + ') : 'the field';
-  if (mode === 'continuous') {
+  if (mode === 'demo') {
+    // Demo: a CPU-only free-for-all running on the continuous machinery —
+    // nobody aims, the player just watches.
+    S.phase = 'continuous';
+    setStatus(
+      `Demo mode — ${S.cpus.length} CPUs battle it out, sit back and watch!`
+    );
+    // Each CPU gets its own initial cooldown so the opening volley doesn't
+    // land all at once.
+    S.cpus.forEach((c) => scheduleCpuFire(c));
+  } else if (mode === 'continuous') {
     S.phase = 'continuous';
     setStatus(`Continuous mode — fire whenever you are! vs ${foeText}`);
     // Each CPU gets its own initial cooldown so the opening volley doesn't
@@ -1050,8 +1083,8 @@ document.getElementById('start-battle').addEventListener('click', () => {
 });
 
 // Game mode picked on the mode screen. Switching modes can change the
-// human-player ceiling (4 in Turn-Based, 2 in Continuous), so the pickers
-// are re-clamped and the preview field refreshed.
+// human-player ceiling (4 in Turn-Based, 2 in Continuous, none in Demo),
+// so the pickers are re-clamped and the preview field refreshed.
 document.querySelectorAll('.mode-btn').forEach((btn) => {
   btn.addEventListener('click', () => {
     document.querySelectorAll('.mode-btn').forEach((b) =>
@@ -1063,11 +1096,11 @@ document.querySelectorAll('.mode-btn').forEach((btn) => {
   });
 });
 
-// Human player count (1–4; 1–2 in continuous mode) picked on the mode
-// screen; refreshes the preview field behind the overlay. The CPU picker is
-// independent — its count is what you get — though options that would push
-// the total past 8 are hidden, and 2+ humans unlock the CPU "0" option for
-// a pure-human battle.
+// Human player count picked on the mode screen (1–4 in Turn-Based, 1–2 in
+// Continuous, the 0 seat in Demo); refreshes the preview field behind the
+// overlay. The CPU picker is independent — its count is what you get —
+// though options that would push the total past 8 are hidden, and 2+ humans
+// unlock the CPU "0" option for a pure-human battle.
 document.querySelectorAll('.human-btn').forEach((btn) => {
   btn.addEventListener('click', () => {
     document.querySelectorAll('.human-btn').forEach((b) =>
@@ -1080,26 +1113,32 @@ document.querySelectorAll('.human-btn').forEach((btn) => {
 });
 
 // Keep both count pickers legal: the total roster never exceeds
-// MAX_TOTAL_PLAYERS (so, e.g., the 7th CPU option is hidden with 2 humans),
+// MAX_TOTAL_PLAYERS, demo seats no humans and fields at least 2 CPUs,
 // continuous seats at most 2 humans, and 0 CPUs is only offered — and only
-// kept — with 2+ humans. Unavailable options are hidden, never disabled;
-// the (possibly clamped) selections are reflected on the buttons.
+// kept — with 2+ humans. The human row stays visible in every mode: demo
+// offers just its 0 seat, the other modes offer 1..max. Unavailable options
+// are hidden, never disabled; the (possibly clamped) selections are
+// reflected on the buttons.
 function clampPickers() {
-  const max = MAX_HUMANS[S.gameMode];
-  if (S.humanCount > max) S.humanCount = max;
-  if (S.cpuCount === 0 && S.humanCount < 2) S.cpuCount = 1;
+  const demo = S.gameMode === 'demo';
+  const max = MAX_HUMANS[S.gameMode]; // 0 in demo
+  S.humanCount = demo ? 0 : Math.min(Math.max(1, S.humanCount), max);
+  if (S.cpuCount === 0 && (S.humanCount < 2 || demo)) S.cpuCount = 1;
+  if (demo && S.cpuCount < 2) S.cpuCount = 2; // demo minimum: 2 CPUs
   const maxCpus = MAX_TOTAL_PLAYERS - S.humanCount;
   if (S.cpuCount > maxCpus) S.cpuCount = maxCpus;
   document.querySelectorAll('.human-btn').forEach((b) => {
     const n = +b.dataset.count;
-    b.classList.toggle('hidden', n > max);
+    // Demo shows only the 0 seat; every other mode hides 0 and shows
+    // 1..max (capped by the mode's human ceiling).
+    b.classList.toggle('hidden', demo ? n !== 0 : n === 0 || n > max);
     b.classList.toggle('active', n === S.humanCount);
   });
   document.querySelectorAll('.cpu-btn').forEach((b) => {
     const n = +b.dataset.count;
-    // The 0 option follows the 2+ humans rule; every option above the
-    // total-8 cap is hidden outright.
-    b.classList.toggle('hidden', n === 0 ? S.humanCount < 2 : n > maxCpus);
+    // The 0 option follows the 2+ humans rule; 1 is hidden in demo (its
+    // minimum is 2); every option above the total-8 cap is hidden outright.
+    b.classList.toggle('hidden', n === 0 ? S.humanCount < 2 || demo : n > maxCpus || (demo && n < 2));
     b.classList.toggle('active', n === S.cpuCount);
   });
 }
