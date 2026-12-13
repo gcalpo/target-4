@@ -1087,6 +1087,9 @@ function rebuildField(reveal) {
   // Fresh HP so the menu preview's floating cards never show a stale score
   // from a finished game.
   for (const h of S.humans) h.hp = 100;
+  // body.teams mirrors the Teams setting for the CSS: demo hides the left
+  // HUD panel (no humans) unless teams fill it with Team 1's rows.
+  document.body.classList.toggle('teams', teamsOn());
   // Wipe last battle's shell/trail/trace visuals before the tanks are
   // replaced — the old tank objects are discarded, and their traces would
   // otherwise linger on the field.

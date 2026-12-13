@@ -764,9 +764,10 @@ body.in-game #key-legend-p2:not(.hidden) { display: flex; }
 /* ---- Demo mode ---- */
 /* A demo battle is CPU-only spectating: no humans means no sliders, no key
    legends, and no humans panel in the HUD — just the CPU bars over the
-   battlefield. Appended last so these overrides beat the body.in-game
-   display rules at equal specificity. */
+   battlefield. With teams on the panels hold Team 1 / Team 2 instead, so the
+   humans panel stays visible (body.teams). Appended last so these overrides
+   beat the body.in-game display rules at equal specificity. */
 body.demo #controls,
 body.demo #key-legend,
 body.demo #key-legend-p2 { display: none; }
-body.demo #you-side { display: none; }
+body.demo:not(.teams) #you-side { display: none; }
