@@ -599,13 +599,20 @@ function startGame(mode) {
   S.mode = mode;
   document.body.classList.add('in-game'); // HUD + aiming controls appear with the battle
   modeOverlay.classList.add('hidden');
-  scene3d.scene.rotation.y = 0; // stop the menu spin; align with slider bearings
   newWind(S.windMode);
   S.player.hp = 100;
   S.attacks.clear(); // fresh damage memory each game
   // Rebuild the field for the selected terrain and CPU count. Tanks killed
   // in a previous game are gone from the scene, so recreate them all.
   rebuildField(true); // personalities revealed once the battle starts
+  // Stop the menu spin and rotate the field so the player's tank — placed at
+  // a random angle each game — sits near the bottom of the screen. The camera
+  // looks at the origin from (-120, 820, 1080), so the bottom of the screen
+  // is that camera azimuth; a scene rotation of θ shifts every world azimuth
+  // by −θ, hence θ = playerAngle − cameraAngle.
+  const CAM_AZIMUTH = Math.atan2(1080, -120);
+  scene3d.scene.rotation.y =
+    Math.atan2(S.player.z, S.player.x) - CAM_AZIMUTH;
   setCardsVisible(true); // battle UI appears with the battle
   syncDirectionSlider();
   fireBtn.disabled = false;
