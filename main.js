@@ -144,6 +144,8 @@ const S = {
   cpuCount: 3, // selected on the mode screen, 0–8 — capped so humans + CPUs
                // never exceed 8 (demo fields up to 8; 0 allowed with 2+ humans)
   teamsMode: 'off', // picked on the mode screen: off | random | sides
+  teamSplit: null, // random bearing of the team split line through the
+                   // origin (teams on only); each team spawns on its side
   player: { x: 0, z: 0, hp: 100, facing: 0, name: 'You' }, // alias for humans[0]
   humans: [], // hot-seat keyboard players; humans[0] is "You"
   cpus: [], // free-for-all: each CPU picks its own target
@@ -239,12 +241,24 @@ function assignTeams() {
 //               opposite the other team
 //   random    — area-uniform random points, possibly clumpy
 //   scatter   — random points that keep a minimum spacing between tanks
+// With teams on, every pattern keeps a team on one half of the map: a split
+// line through the origin at bearing S.teamSplit divides the field, team 1
+// owns the half the normal points away from, team 0 the half it points into.
+// The bearing is re-drawn on every field build.
 function placeTanks() {
   const tanks = roster();
   const s = MAP_SCALES[S.mapSize];
+  S.teamSplit = teamsOn() ? Math.random() * Math.PI * 2 : null;
   if (S.placement === 'perimeter') {
     const R = (520 + Math.random() * 120) * s; // 520–640 units, scaled
-    const a = Math.random() * Math.PI * 2;
+    // With teams on, the arc start is offset by half a quarter-turn so the
+    // two half-circle arcs sit exactly on opposite sides of the split line:
+    // each arc spans (split − π/2, split + π/2) around its own side, and the
+    // seats always land strictly inside the arc, never on the line itself.
+    const a =
+      S.teamSplit === null
+        ? Math.random() * Math.PI * 2
+        : S.teamSplit - Math.PI / 2;
     if (teamsOn()) {
       for (const team of [0, 1]) {
         const members = tanks.filter((t) => t.team === team);
@@ -264,7 +278,10 @@ function placeTanks() {
     return;
   }
   // Random / scatter: uniform points inside a disc (r = R·√u keeps the
-  // density area-uniform rather than crowding the centre).
+  // density area-uniform rather than crowding the centre). With teams on,
+  // each tank samples only its own half-disc: a half of the bearing range
+  // (π wide) centred on the split normal, so every candidate already lands
+  // on the tank's side of the split line.
   const Rmax = 640 * s;
   const minGap = S.placement === 'scatter' ? 260 * s : 0;
   const placed = [];
@@ -273,7 +290,12 @@ function placeTanks() {
     let bestSpot = null;
     let bestGap = -1;
     for (let attempt = 0; attempt < 300; attempt++) {
-      const th = Math.random() * Math.PI * 2;
+      const th =
+        S.teamSplit === null
+          ? Math.random() * Math.PI * 2
+          : S.teamSplit +
+            (t.team === 1 ? Math.PI : 0) +
+            (Math.random() - 0.5) * Math.PI;
       const r = Rmax * Math.sqrt(Math.random());
       const x = Math.cos(th) * r;
       const z = Math.sin(th) * r;
@@ -1103,6 +1125,9 @@ function rebuildField(reveal) {
   assignTeams(); // team split before placement, so arcs can seat each team
   buildHud(reveal);
   placeTanks();
+  // Dashed divider between the team halves (null bearing clears it when
+  // teams are off); placeTanks() has just drawn the split bearing.
+  scene3d.setTeamLine(S.teamSplit);
   for (const t of roster()) {
     // Hull wears the team color when teams are on; the turret and the card
     // keep the tank's individual seat color either way.

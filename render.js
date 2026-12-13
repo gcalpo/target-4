@@ -452,6 +452,46 @@ export class Scene3D {
     pos.needsUpdate = true;
   }
 
+  // Dashed team-split line draped over the terrain: during team play it
+  // marks the boundary between the two halves — Team 0 spawns on the side
+  // the split normal points into, Team 1 on the other. Pass a null bearing
+  // (teams off) to remove it. The dashes scale with the map size so the
+  // rhythm stays readable on bigger fields.
+  setTeamLine(bearing) {
+    if (this.teamLine) {
+      this.scene.remove(this.teamLine);
+      this.teamLine.geometry.dispose();
+      this.teamLine.material.dispose();
+      this.teamLine = null;
+    }
+    if (bearing === null || bearing === undefined) return;
+    const s = this.fieldScale || 1;
+    const HALF = 700 * s; // ground extent — the line reaches the field edge
+    // The line runs perpendicular to the split normal: direction bearing+90°.
+    const dx = -Math.sin(bearing);
+    const dz = Math.cos(bearing);
+    const y = (x, z) => (this.heightFn ? this.heightFn(x, z) : 0) + 1.5;
+    const STEP = 25; // dense sampling so the dashes follow the terrain
+    const pts = [];
+    for (let t = -HALF; t <= HALF; t += STEP) {
+      const x = dx * t;
+      const z = dz * t;
+      pts.push(new THREE.Vector3(x, y(x, z), z));
+    }
+    const geo = new THREE.BufferGeometry().setFromPoints(pts);
+    const mat = new THREE.LineDashedMaterial({
+      color: 0xf1f5f9,
+      dashSize: 22 * s,
+      gapSize: 16 * s,
+      transparent: true,
+      opacity: 0.55,
+    });
+    const line = new THREE.Line(geo, mat);
+    line.computeLineDistances(); // required for the dash pattern
+    this.scene.add(line);
+    this.teamLine = line;
+  }
+
   // Raycast a pointer event onto the ground plane.
   pickGround(e) {
     const r = this.renderer.domElement.getBoundingClientRect();
