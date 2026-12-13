@@ -26,6 +26,9 @@ body {
 }
 
 /* ---- HUD ---- */
+/* Splash mode: the HUD stays out of the title screen's way entirely. */
+body.splash-mode #hud { display: none; }
+
 /* Floats over the game at the top. pointer-events:none keeps it purely
    informational so orbit-dragging and aiming clicks pass through it. */
 #hud {
@@ -298,6 +301,87 @@ body {
 }
 
 #restart:hover { filter: brightness(1.2); }
+
+/* ---- Splash ---- */
+/* First thing on page load, layered above every other screen. Its backdrop
+   is translucent so the spinning battlefield shows through behind the
+   title; dismissing it fades away to reveal the field and the floating
+   Battle Options button. */
+#splash-overlay {
+  z-index: 30;
+  position: absolute;
+  inset: 0;
+  background: rgba(7, 11, 20, 0.5);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 18px;
+  text-align: center;
+  padding: 24px;
+  opacity: 1;
+  transition: opacity 0.45s ease;
+}
+
+#splash-overlay.dismissed {
+  opacity: 0;
+  pointer-events: none;
+}
+
+#splash-title {
+  font-size: clamp(28px, 5.5vw, 60px);
+  font-weight: 800;
+  letter-spacing: 5px;
+  text-transform: uppercase;
+  color: var(--text);
+  text-shadow: 0 0 30px rgba(251, 191, 36, 0.35);
+}
+
+#splash-tagline {
+  font-size: 15px;
+  letter-spacing: 1px;
+  color: var(--dim);
+}
+
+#splash-enter {
+  margin-top: 10px;
+  padding: 14px 44px;
+  font-size: 18px;
+  font-weight: 800;
+  letter-spacing: 3px;
+  text-transform: uppercase;
+  border: none;
+  border-radius: 10px;
+  background: var(--accent);
+  color: #1a1a1a;
+  cursor: pointer;
+  box-shadow: 0 0 24px rgba(251, 191, 36, 0.4);
+}
+
+#splash-enter:hover { filter: brightness(1.1); }
+
+/* Floating gateway to the options screen, shown over the bare battlefield
+   after the splash is dismissed. */
+#open-options {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  z-index: 15;
+  padding: 12px 36px;
+  font-size: 16px;
+  font-weight: 800;
+  letter-spacing: 2px;
+  text-transform: uppercase;
+  border: none;
+  border-radius: 10px;
+  background: var(--accent);
+  color: #1a1a1a;
+  cursor: pointer;
+  box-shadow: 0 0 22px rgba(251, 191, 36, 0.4);
+}
+
+#open-options:hover { filter: brightness(1.1); }
 
 /* ---- Controls ---- */
 /* Aiming panel floats over the game at the bottom centre. */

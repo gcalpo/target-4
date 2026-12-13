@@ -8,6 +8,12 @@ export class AudioEngine {
     this.master = null;
   }
 
+  // Public gesture hook (splash screen): create/resume the context up front
+  // so the first in-game sound is never clipped by a suspended context.
+  unlock() {
+    this._ensure();
+  }
+
   // Lazily create/resume the AudioContext (browsers require a user gesture).
   _ensure() {
     if (!this.ctx) {

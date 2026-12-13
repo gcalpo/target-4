@@ -13,6 +13,32 @@ const stage = document.getElementById('stage');
 const scene3d = new Scene3D(canvas);
 const audio = new AudioEngine();
 
+// Splash screen: the first thing on page load, over the live battlefield.
+// Dismissing it fades away to reveal the field with a single floating
+// Battle Options button; the click doubles as the user gesture that
+// unlocks the audio context.
+const splashOverlay = document.getElementById('splash-overlay');
+const openOptionsBtn = document.getElementById('open-options');
+// Splash mode: hide the HUD (via body class) and the above-tank cards so
+// the title screen shows nothing but the battlefield.
+document.body.classList.add('splash-mode');
+function setCardsVisible(visible) {
+  for (const entry of scene3d.tankMeshes.values()) {
+    entry.card.sprite.visible = visible;
+  }
+}
+document.getElementById('splash-enter').addEventListener('click', () => {
+  audio.unlock();
+  splashOverlay.classList.add('dismissed');
+  document.body.classList.remove('splash-mode');
+  setCardsVisible(true);
+  openOptionsBtn.classList.remove('hidden');
+});
+openOptionsBtn.addEventListener('click', () => {
+  openOptionsBtn.classList.add('hidden');
+  showModeSelect();
+});
+
 const statusEl = document.getElementById('status');
 const overlay = document.getElementById('overlay');
 const modeOverlay = document.getElementById('mode-overlay');
@@ -187,6 +213,7 @@ function makeCpus(n) {
 // exists from the start so the flagpole reacts to the wind picker live.
 newWind(S.windMode);
 rebuildField(false);
+setCardsVisible(false); // title screen: cards stay hidden until dismissed
 syncDirectionSlider();
 
 function setStatus(txt) {
@@ -492,6 +519,7 @@ function scheduleCpuFire() {
 function showModeSelect() {
   S.mode = null;
   S.phase = 'menu';
+  openOptionsBtn.classList.add('hidden');
   if (cpuTimer) {
     clearTimeout(cpuTimer);
     cpuTimer = null;
@@ -570,10 +598,13 @@ function frame(ts) {
   );
   last = ts;
 
-  // While the Battle Options overlay is up, the preview field turns slowly
-  // around the flagpole so it looks alive behind the menu. In play the
+  // While a menu screen is up — Battle Options, or the splash still over
+  // the field — the preview turns slowly around the flagpole. In play the
   // field sits still at bearing 0 so slider angles match the world.
-  if (!modeOverlay.classList.contains('hidden')) {
+  const menuUp =
+    !modeOverlay.classList.contains('hidden') ||
+    !splashOverlay.classList.contains('dismissed');
+  if (menuUp) {
     scene3d.scene.rotation.y += dt * 0.12;
   }
 
@@ -661,7 +692,10 @@ document.querySelectorAll('.wind-btn').forEach((btn) => {
   });
 });
 
-showModeSelect();
+// The splash owns the initial view: the options screen stays hidden until
+// the floating gateway button is clicked. FIRE must stay disabled until a
+// battle actually starts.
+fireBtn.disabled = true;
 requestAnimationFrame(frame);
 // Debug handle for browser-side testing
 window.__game = { S, scene3d, audio };
