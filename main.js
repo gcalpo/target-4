@@ -29,11 +29,12 @@ function setCardsVisible(visible) {
     entry.card.sprite.visible = visible;
   }
 }
-document.getElementById('splash-enter').addEventListener('click', () => {
+function dismissSplash() {
   audio.unlock();
   splashOverlay.classList.add('dismissed');
   openOptionsBtn.classList.remove('hidden');
-});
+}
+document.getElementById('splash-enter').addEventListener('click', dismissSplash);
 openOptionsBtn.addEventListener('click', () => {
   openOptionsBtn.classList.add('hidden');
   showModeSelect();
@@ -256,29 +257,126 @@ function updateTurnHighlight() {
   });
 }
 
+// Aim setters: single source of truth shared by the sliders, the keyboard,
+// and syncDirectionSlider(). Each keeps the slider, its readout, and the 3D
+// turret in step.
+function setDirection(deg) {
+  directionInput.value = String(deg);
+  directionVal.textContent = deg + '\u00B0';
+  S.player.facing = (deg * Math.PI) / 180;
+  scene3d.setTankTransform(S.player);
+}
+
+function setElevation(deg) {
+  angleInput.value = String(deg);
+  angleVal.textContent = deg + '\u00B0';
+  // Live-preview the barrel pitch as the value moves (player's tank only).
+  scene3d.setTankElevation(S.player, deg);
+}
+
+function setVelocity(v) {
+  velInput.value = String(v);
+  velVal.textContent = String(v);
+}
+
 // Direction slider: yaw the player's turret live, 0–359° in world
 // (x, z) convention to match the bearing used at launch time.
-directionInput.addEventListener('input', () => {
-  directionVal.textContent = directionInput.value + '\u00B0';
-  const bearing = (+directionInput.value * Math.PI) / 180;
-  S.player.facing = bearing;
-  scene3d.setTankTransform(S.player);
-});
+directionInput.addEventListener('input', () => setDirection(+directionInput.value));
+angleInput.addEventListener('input', () => setElevation(+angleInput.value));
+velInput.addEventListener('input', () => setVelocity(+velInput.value));
 
-angleInput.addEventListener('input', () => {
-  angleVal.textContent = angleInput.value + '\u00B0';
-  // Live-preview the barrel pitch as the slider moves (player's tank only).
-  scene3d.setTankElevation(S.player, +angleInput.value);
-});
-velInput.addEventListener('input', () => {
-  velVal.textContent = velInput.value;
-});
-
-fireBtn.addEventListener('click', () => {
+function playerFire() {
   if (fireBtn.disabled || S.shots.has(S.player)) return;
+  if (S.phase !== 'playerAim' && S.phase !== 'continuous') return;
   const bearing = (+directionInput.value * Math.PI) / 180;
   fire(S.player, bearing, +angleInput.value, +velInput.value);
+}
+
+fireBtn.addEventListener('click', playerFire);
+
+// --- keyboard controls ---
+// Hold ← → (or A/D) to swing the turret, ↑ ↓ (or W/S) to raise/lower the
+// barrel, R / F (or - / +) to change velocity; held keys are applied
+// continuously in the main loop. Space fires. Enter activates the primary
+// button of whichever screen is up (splash, Battle Options gateway, Start
+// Battle, Rematch); Escape backs out of the exit confirmation. A focused
+// slider keeps its native arrow-key behaviour, so those keys are never
+// doubled.
+const heldKeys = new Set();
+const DIRECTION_SPEED = 70; // degrees per second
+const ELEVATION_SPEED = 35; // degrees per second
+const VELOCITY_SPEED = 300; // velocity units per second
+const AIM_KEYS = {
+  ArrowLeft: 'left', a: 'left', A: 'left',
+  ArrowRight: 'right', d: 'right', D: 'right',
+  ArrowUp: 'up', w: 'up', W: 'up',
+  ArrowDown: 'down', s: 'down', S: 'down',
+  '-': 'minus', _: 'minus',
+  '=': 'plus', '+': 'plus',
+  r: 'plus', R: 'plus',      // R raises power
+  f: 'minus', F: 'minus',    // F lowers power
+};
+
+window.addEventListener('keydown', (e) => {
+  // Enter activates the current screen's primary button — but if a button
+  // already has focus the browser fires it natively, so don't double-press.
+  if (e.key === 'Enter') {
+    if (document.activeElement && document.activeElement.tagName === 'BUTTON') return;
+    if (!splashOverlay.classList.contains('dismissed')) dismissSplash();
+    else if (!openOptionsBtn.classList.contains('hidden')) openOptionsBtn.click();
+    else if (!modeOverlay.classList.contains('hidden')) startGame(S.gameMode);
+    else if (!overlay.classList.contains('hidden')) rematchBtn.click();
+    return;
+  }
+  if (e.key === 'Escape') {
+    exitConfirm.classList.add('hidden');
+    return;
+  }
+  if (e.key === ' ') {
+    e.preventDefault(); // no page scroll, no focused-button activation
+    playerFire();
+    return;
+  }
+  // A focused slider adjusts itself with the arrow keys — leave it alone.
+  if (e.target instanceof HTMLInputElement && e.target.type === 'range') return;
+  const action = AIM_KEYS[e.key];
+  if (action) {
+    e.preventDefault();
+    heldKeys.add(action);
+  }
 });
+
+window.addEventListener('keyup', (e) => {
+  const action = AIM_KEYS[e.key];
+  if (action) heldKeys.delete(action);
+});
+
+// A window blur (e.g. alt-tab) can swallow the keyup — drop all held keys.
+window.addEventListener('blur', () => heldKeys.clear());
+
+// Continuous key aiming, applied once per frame while a battle is live.
+function applyHeldKeys(dt) {
+  if (heldKeys.size === 0) return;
+  if (S.phase !== 'playerAim' && S.phase !== 'continuous') return;
+  if (heldKeys.has('left') || heldKeys.has('right')) {
+    let deg = +directionInput.value;
+    if (heldKeys.has('left')) deg -= DIRECTION_SPEED * dt;
+    if (heldKeys.has('right')) deg += DIRECTION_SPEED * dt;
+    setDirection(Math.round(((deg % 360) + 360) % 360));
+  }
+  if (heldKeys.has('up') || heldKeys.has('down')) {
+    let deg = +angleInput.value;
+    if (heldKeys.has('up')) deg += ELEVATION_SPEED * dt;
+    if (heldKeys.has('down')) deg -= ELEVATION_SPEED * dt;
+    setElevation(Math.round(Math.max(5, Math.min(85, deg))));
+  }
+  if (heldKeys.has('minus') || heldKeys.has('plus')) {
+    let v = +velInput.value;
+    if (heldKeys.has('minus')) v -= VELOCITY_SPEED * dt;
+    if (heldKeys.has('plus')) v += VELOCITY_SPEED * dt;
+    setVelocity(Math.round(Math.max(200, Math.min(1000, v))));
+  }
+}
 
 restartBtn.addEventListener('click', showModeSelect);
 
@@ -651,6 +749,9 @@ function frame(ts) {
 
   // Variable wind gusting: advance the wind, then mirror it on screen.
   updateWind(dt);
+
+  // Keyboard aiming: apply any held aim/power keys once per frame.
+  applyHeldKeys(dt);
   if (S.wind) {
     scene3d.setWindIndicator(
       S.wind.angle,

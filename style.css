@@ -531,3 +531,107 @@ body.in-game #controls { display: flex; }
 
 #fire:hover:not(:disabled) { filter: brightness(1.1); }
 #fire:disabled { opacity: 0.35; cursor: default; box-shadow: none; }
+
+/* ---- Key legend ---- */
+/* Bottom-left keyboard cheat sheet: keycaps drawn in their physical layout
+    (WASD and arrow clusters side by side, action keys in a grid below).
+    Visible only during a live battle — never on the title, battle-options,
+    or end screens. pointer-events:none keeps orbit-dragging and aiming
+    clicks passing through it. */
+#key-legend {
+  position: absolute;
+  left: 14px;
+  bottom: 14px;
+  z-index: 10;
+  display: none;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  background: rgba(16, 24, 39, 0.5);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 12px 16px;
+  backdrop-filter: blur(4px);
+  pointer-events: none;
+}
+
+body.in-game #key-legend { display: flex; }
+
+/* Battle UI never shows outside a live battle: the legend is gated off the
+   title and battle-options screens by body.in-game, and hidden again whenever
+   a modal screen (game over, exit confirmation) covers the field. */
+body:has(#overlay:not(.hidden)) #key-legend,
+body:has(#exit-confirm:not(.hidden)) #key-legend { display: none; }
+
+#key-legend .clusters {
+  display: flex;
+  gap: 22px;
+}
+
+#key-legend .cluster {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+}
+
+#key-legend .key-row { display: flex; gap: 4px; }
+
+/* Keycaps: raised look via a thicker bottom border. */
+#key-legend kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 26px;
+  height: 26px;
+  padding: 0 6px;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text);
+  background: #1e293b;
+  border: 1px solid var(--line);
+  border-bottom-width: 3px;
+  border-radius: 6px;
+}
+
+#key-legend kbd.wide { min-width: 48px; }
+
+#key-legend .cluster-label {
+  font-size: 10px;
+  letter-spacing: 1px;
+  text-transform: uppercase;
+  color: var(--dim);
+}
+
+#key-legend .actions {
+  display: grid;
+  grid-template-columns: auto auto;
+  gap: 6px 18px;
+  font-size: 11px;
+  color: var(--dim);
+}
+
+#key-legend .actions > div {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* Secondary-key note in the actions grid (e.g. "or −/+" beside R/F). */
+#key-legend .alt {
+  font-size: 10px;
+  opacity: 0.7;
+}
+
+/* Narrow windows: the centred controls panel would cover the legend's
+   corner, so it anchors to the right instead and the two panels share the
+   bottom edge side by side. The legend stays bottom-left at every width. */
+@media (max-width: 1320px) {
+  #controls {
+    left: auto;
+    right: 14px;
+    transform: none;
+    width: min(720px, calc(100vw - 340px));
+  }
+}
