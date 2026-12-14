@@ -1176,6 +1176,22 @@ function updateContinuousFiring() {
   }
 }
 
+// Arm the opening volley. With auto-fire on, every tank — human and CPU —
+// fires on the very first frame of the battle: the human via auto-fire (no
+// cooldown at all), each CPU with its cooldown already elapsed. With auto-fire
+// off, each CPU gets its own staggered cooldown instead, so the opening
+// doesn't land all at once.
+function armOpeningVolley() {
+  if (S.autoFire) {
+    for (const c of S.cpus) {
+      c.nextFire = 0;
+      c.nextFireAt = 0;
+    }
+  } else {
+    S.cpus.forEach((c) => scheduleCpuFire(c));
+  }
+}
+
 function showModeSelect() {
   S.mode = null;
   S.phase = 'menu';
@@ -1305,15 +1321,11 @@ function startGame(mode) {
         ? `Demo mode — ${TEAM_NAMES[0]} vs ${TEAM_NAMES[1]}, sit back and watch!`
         : `Demo mode — ${S.cpus.length} CPUs battle it out, sit back and watch!`
     );
-    // Each CPU gets its own initial cooldown so the opening volley doesn't
-    // land all at once.
-    S.cpus.forEach((c) => scheduleCpuFire(c));
+    armOpeningVolley(); // simultaneous with auto-fire, staggered otherwise
   } else if (mode === 'continuous') {
     S.phase = 'continuous';
     setStatus(`Continuous mode — fire whenever you are! vs ${foeText}`);
-    // Each CPU gets its own initial cooldown so the opening volley doesn't
-    // land all at once.
-    S.cpus.forEach((c) => scheduleCpuFire(c));
+    armOpeningVolley(); // simultaneous with auto-fire, staggered otherwise
   } else {
     // Turn-based: Player 1 opens the salvo. startTurn seeds the aim/sliders.
     startTurn(S.humans[0]);
