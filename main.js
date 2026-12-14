@@ -1319,7 +1319,9 @@ document.querySelectorAll('.human-btn').forEach((btn) => {
 // kept — with 2+ humans. The human row stays visible in every mode: demo
 // offers just its 0 seat, the other modes offer 1..max. Unavailable options
 // are hidden, never disabled; the (possibly clamped) selections are
-// reflected on the buttons. The Teams row follows: 'sides' needs both a
+// reflected on the buttons. The Teams row follows: a two-player roster
+// (2+0, 1+1, or demo's 0+2) would only split into a 1v1 free-for-all, so
+// the whole row hides and teams stay off; otherwise 'sides' needs both a
 // human and a CPU side, so it hides (and falls back to Random) whenever
 // either count is 0.
 function clampPickers() {
@@ -1344,9 +1346,14 @@ function clampPickers() {
     b.classList.toggle('hidden', n === 0 ? S.humanCount < 2 || demo : n > maxCpus || (demo && n < 2));
     b.classList.toggle('active', n === S.cpuCount);
   });
-  // Teams: 'sides' is meaningless without both a human and a CPU side.
+  // Teams: a two-player roster (2+0, 1+1, or demo's 0+2) would only split
+  // into a 1v1, so the row hides entirely and teams force back off.
+  // 'sides' is meaningless without both a human and a CPU side either way.
+  const duo = S.humanCount + S.cpuCount === 2;
+  if (duo && S.teamsMode !== 'off') S.teamsMode = 'off';
   const sidesNeedsBoth = S.humanCount === 0 || S.cpuCount === 0;
   if (S.teamsMode === 'sides' && sidesNeedsBoth) S.teamsMode = 'random';
+  document.getElementById('teams-row').classList.toggle('hidden', duo);
   document.querySelectorAll('.teams-btn').forEach((b) => {
     const v = b.dataset.teams;
     b.classList.toggle('hidden', v === 'sides' && sidesNeedsBoth);
@@ -1355,13 +1362,16 @@ function clampPickers() {
 }
 
 // CPU player count (1–8; demo can field up to 8) picked on the mode screen;
-// refreshes the preview field behind the overlay.
+// refreshes the preview field behind the overlay. Re-runs clampPickers so a
+// count change re-evaluates the Teams row (sides hiding, a two-player
+// roster hiding the whole row).
 document.querySelectorAll('.cpu-btn').forEach((btn) => {
   btn.addEventListener('click', () => {
     document.querySelectorAll('.cpu-btn').forEach((b) =>
       b.classList.toggle('active', b === btn)
     );
     S.cpuCount = +btn.dataset.count;
+    clampPickers();
     rebuildField(false);
   });
 });
