@@ -67,9 +67,12 @@ export class Scene3D {
     // Terrain height sampler; null = flat land (the historic behavior).
     this.heightFn = null;
 
-    // --- per-shot objects: shell + in-flight trail + landed trace,
-    // one set per shooter so continuous mode can run two flights at once ---
+    // --- per-shot objects: the shell + in-flight trail live in shotVisuals,
+    // keyed by the shot object (a tank can have several shells in the air at
+    // once under the load-delay rule); the persistent landed trace lives in
+    // traceVisuals, one per shooter, redrawn on every landing ---
     this.shotVisuals = new Map();
+    this.traceVisuals = new Map();
 
     this.tankMeshes = new Map();
     this.explosions = [];
@@ -343,17 +346,16 @@ export class Scene3D {
 
   // Remove a tank from the field entirely (once destroyed), freeing GPU
   // memory. All tank mutators already tolerate missing entries. A destroyed
-  // tank leaves no ballistic trail behind: its shell/trail/trace trio is
-  // dropped here too, so dead tanks stop drawing arcs on the field.
+  // tank leaves no ballistic trail behind: its trace is dropped here too, so
+  // dead tanks stop drawing arcs on the field. (Any shells it still had in
+  // flight are dropped by the caller — destroyTank/clearShots.)
   removeTank(tank) {
-    const v = this.shotVisuals.get(tank);
-    if (v) {
-      for (const obj of [v.shell, v.trail, v.trace]) {
-        this.scene.remove(obj);
-        obj.geometry.dispose();
-        obj.material.dispose();
-      }
-      this.shotVisuals.delete(tank);
+    const trace = this.traceVisuals.get(tank);
+    if (trace) {
+      this.scene.remove(trace);
+      trace.geometry.dispose();
+      trace.material.dispose();
+      this.traceVisuals.delete(tank);
     }
     const entry = this.tankMeshes.get(tank);
     if (!entry) return;
@@ -506,11 +508,12 @@ export class Scene3D {
     return hits.length ? hits[0].point : null;
   }
 
-  // Lazily build (and remember) the shell/trail/trace trio for a shooter.
-  shotVisual(shooter) {
-    let v = this.shotVisuals.get(shooter);
+  // Lazily build (and remember) the shell + trail pair for one in-flight
+  // shot, keyed by the shot object so several shells from the same tank can
+  // fly at once. Tinted to match the shooter's tank color.
+  shotVisual(shot, shooter) {
+    let v = this.shotVisuals.get(shot);
     if (!v) {
-      // Tint the shell, trail, and trace to match the shooter's tank color.
       const tankColor = this.tankMeshes.get(shooter)?.colorHex ?? 0xfde68a;
       const shell = new THREE.Mesh(
         new THREE.SphereGeometry(6, 20, 16),
@@ -527,31 +530,26 @@ export class Scene3D {
         new THREE.LineBasicMaterial({ color: tankColor, transparent: true, opacity: 0.9 })
       );
       trail.visible = false;
-      const trace = new THREE.Line(
-        new THREE.BufferGeometry(),
-        new THREE.LineBasicMaterial({ color: tankColor, transparent: true, opacity: 0.45 })
-      );
-      trace.visible = false;
-      this.scene.add(shell, trail, trace);
-      v = { shell, trail, trace };
-      this.shotVisuals.set(shooter, v);
+      this.scene.add(shell, trail);
+      v = { shell, trail };
+      this.shotVisuals.set(shot, v);
     }
     return v;
   }
 
   updateProjectile(shot, shooter) {
     if (!shot || !shot.proj || shot.proj.done) {
-      // Hide this shooter's shell/trail if its visuals already exist —
-      // peeking instead of building lazily, so a shot cleared out from
-      // under it (game over) can't leave a shell frozen mid-air.
-      const v = this.shotVisuals.get(shooter);
+      // Hide this shot's shell/trail if its visuals already exist — peeking
+      // instead of building lazily, so a shot cleared out from under it
+      // (game over) can't leave a shell frozen mid-air.
+      const v = this.shotVisuals.get(shot);
       if (v) {
         v.shell.visible = false;
         v.trail.visible = false;
       }
       return;
     }
-    const v = this.shotVisual(shooter);
+    const v = this.shotVisual(shot, shooter);
     v.shell.visible = true;
     v.shell.position.copy(shot.proj.pos);
     if (shot.proj.points.length > 1) {
@@ -566,30 +564,60 @@ export class Scene3D {
     }
   }
 
-  // Drop every shooter's shell/trail/trace trio. A fresh game replaces the
-  // CPU tank objects, and their old visuals would otherwise linger in the
+  // Drop one spent shot's shell/trail pair (its shell has landed or its tank
+  // was destroyed). The persistent trace stays on the field.
+  dropShotVisual(shot) {
+    const v = this.shotVisuals.get(shot);
+    if (!v) return;
+    this.scene.remove(v.shell, v.trail);
+    v.shell.geometry.dispose();
+    v.shell.material.dispose();
+    v.trail.geometry.dispose();
+    v.trail.material.dispose();
+    this.shotVisuals.delete(shot);
+  }
+
+  // Drop every shell/trail pair and every landed trace. A fresh game replaces
+  // the tank objects, and their old visuals would otherwise linger in the
   // scene (stale traces) and leak memory.
   clearShotVisuals() {
     for (const v of this.shotVisuals.values()) {
-      for (const obj of [v.shell, v.trail, v.trace]) {
+      for (const obj of [v.shell, v.trail]) {
         this.scene.remove(obj);
         obj.geometry.dispose();
         obj.material.dispose();
       }
     }
     this.shotVisuals.clear();
+    for (const t of this.traceVisuals.values()) {
+      this.scene.remove(t);
+      t.geometry.dispose();
+      t.material.dispose();
+    }
+    this.traceVisuals.clear();
   }
 
+  // The persistent trace of a shooter's latest landing: one line per shooter,
+  // built lazily, redrawn (or cleared with null points) on every landing.
   setTrace(points, shooter) {
-    const v = this.shotVisual(shooter);
-    if (!v) return;
+    let t = this.traceVisuals.get(shooter);
+    if (!t) {
+      const tankColor = this.tankMeshes.get(shooter)?.colorHex ?? 0xfde68a;
+      t = new THREE.Line(
+        new THREE.BufferGeometry(),
+        new THREE.LineBasicMaterial({ color: tankColor, transparent: true, opacity: 0.45 })
+      );
+      t.visible = false;
+      this.scene.add(t);
+      this.traceVisuals.set(shooter, t);
+    }
     if (!points || points.length < 2) {
-      v.trace.visible = false;
+      t.visible = false;
       return;
     }
-    v.trace.geometry.dispose();
-    v.trace.geometry = new THREE.BufferGeometry().setFromPoints(points);
-    v.trace.visible = true;
+    t.geometry.dispose();
+    t.geometry = new THREE.BufferGeometry().setFromPoints(points);
+    t.visible = true;
   }
 
   explode(x, z, scale = 1) {

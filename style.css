@@ -338,9 +338,9 @@ body.in-game #hud { display: flex; }
 }
 
 /* Option rows on the battle-options screen (mode, human count, CPU count,
-   teams, wind, terrain). Every row is the same fixed width and centred by the
-   overlay, so the label column and the option column line up on the same
-   imaginary vertical line down the whole screen. */
+   teams, wind, terrain, auto-fire, reload). Every row is the same fixed width
+   and centred by the overlay, so the label column and the option column line
+   up on the same imaginary vertical line down the whole screen. */
 #wind-row,
 #mode-row,
 #human-count-row,
@@ -348,7 +348,9 @@ body.in-game #hud { display: flex; }
 #teams-row,
 #map-size-row,
 #placement-row,
-#terrain-row {
+#terrain-row,
+#autofire-row,
+#reload-row {
   display: flex;
   align-items: center;
   gap: 12px;
@@ -369,7 +371,9 @@ body.in-game #hud { display: flex; }
 #teams-row > span,
 #map-size-row > span,
 #placement-row > span,
-#terrain-row > span {
+#terrain-row > span,
+#autofire-row > span,
+#reload-row > span {
   flex: none;
   width: 130px;
   text-align: right;

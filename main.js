@@ -146,11 +146,23 @@ const S = {
   teamsMode: 'off', // picked on the mode screen: off | random | sides
   teamSplit: null, // random bearing of the team split line through the
                    // origin (teams on only); each team spawns on its side
+  autoFire: false, // picked on the mode screen: humans pull their own trigger
+                   // (off) or the tank fires automatically with its current
+                   // aim whenever the load rules allow (on). Continuous mode
+                   // only — the row hides in turn-based, and demo fields no
+                   // humans anyway
+  reloadMode: 'landing', // picked on the mode screen: 'landing' — one shell
+                         // at a time, the next waits for it to land (the
+                         // classic rule) — or a fixed load delay in seconds
+                         // ('2' / '5'): after that long the next shell may
+                         // leave even while the previous one still flies
   player: { x: 0, z: 0, hp: 100, facing: 0, name: 'You' }, // alias for humans[0]
   humans: [], // hot-seat keyboard players; humans[0] is "You"
   cpus: [], // free-for-all: each CPU picks its own target
   turnTank: null, // whose turn it is in turn mode (a tank from the roster)
-  // One live shot per shooter; continuous mode allows one per shooter at once.
+  // Live shells, shooter → array of in-flight shots. Landing mode keeps one
+  // shell per shooter at a time; delay mode lets several fly at once (the
+  // load delay, not the landing, gates the next shot).
   shots: new Map(),
   // Damage memory: victim tank → [{ from, dmg, t }], feeds the Avenger
   // personality's retaliation targeting. Reset each game.
@@ -569,10 +581,27 @@ directionInput.addEventListener('input', () => setTankDirection(sliderTank(), +d
 angleInput.addEventListener('input', () => setTankElevation(sliderTank(), +angleInput.value));
 velInput.addEventListener('input', () => setTankVelocity(sliderTank(), +velInput.value));
 
-// Fire a human's tank, if a shot is allowed right now: one live shell per
-// shooter, and in turn mode only the tank whose turn it is may fire.
+// Load-delay modes (Battle Options → Reload → 2 seconds / 5 seconds): after
+// a shot leaves the barrel, the next one is ready exactly that many seconds
+// later — whether or not the first shell has landed yet. Landing mode (the
+// default) keeps the classic rule: one shell at a time, the next waits for
+// it to land.
+function loadDelayMs() {
+  return S.reloadMode === 'landing' ? 0 : +S.reloadMode * 1000;
+}
+
+// Is the shooter allowed to put another shell in the air right now? Landing
+// mode: its current shell must have landed. Load-delay mode: the delay armed
+// when its last shot fired must have elapsed (shells may overlap).
+function canFireNow(tank) {
+  if (loadDelayMs() > 0) return performance.now() >= (tank.nextFireAt || 0);
+  return !S.shots.has(tank);
+}
+
+// Fire a human's tank, if a shot is allowed right now: the load rules above,
+// and in turn mode only the tank whose turn it is may fire.
 function humanFire(tank) {
-  if (!tank || tank.hp <= 0 || S.shots.has(tank)) return;
+  if (!tank || tank.hp <= 0 || !canFireNow(tank)) return;
   if (S.mode === 'turn') {
     if (S.phase !== 'playerAim' || tank !== S.turnTank) return;
   } else if (S.phase !== 'continuous') {
@@ -589,6 +618,30 @@ function playerFire() {
 }
 
 fireBtn.addEventListener('click', playerFire);
+
+// Auto-fire (Battle Options → Auto-fire → On): human tanks pull their own
+// trigger with their current aim whenever the load rules allow it — in
+// continuous mode (and the CPU-only demo, which runs on the same machinery),
+// firing the moment the shooter is ready. Turn mode never auto-fires: shots
+// there belong to turns, and the row hides there (clampPickers). Manual
+// FIRE/Space still work — they go through the same canFireNow gate.
+function updateAutoFire() {
+  if (!S.autoFire || S.humans.length === 0) return;
+  if (S.phase !== 'continuous') return;
+  for (const h of S.humans) {
+    if (h.hp > 0 && canFireNow(h)) humanFire(h);
+  }
+}
+
+// The FIRE button mirrors the load rules: enabled only while a slider-driven
+// human is actually allowed to fire — aiming (their turn, or the continuous
+// phase), alive, and past the load gate (shell landed, or delay elapsed).
+function updateFireButton() {
+  if (!slidersInPlay()) return;
+  const t = sliderTank();
+  const aiming = S.phase === 'playerAim' || S.phase === 'continuous';
+  fireBtn.disabled = !(aiming && t && t.hp > 0 && canFireNow(t));
+}
 
 // --- keyboard controls ---
 // Hold ← → (or A/D) to swing the turret, ↑ ↓ (or W/S) to raise/lower the
@@ -734,14 +787,17 @@ rematchBtn.addEventListener('click', () => {
 function fire(shooter, bearing, elevation, speed) {
   audio.fire();
   const startY = S.heightFn(shooter.x, shooter.z) + 8;
-  S.shots.set(shooter, {
-    proj: Physics.launch(shooter, bearing, elevation, speed, startY),
-  });
-  scene3d.setTrace(null, shooter);
-  if (shooter.isHuman) {
-    fireBtn.disabled = true;
-    if (S.mode === 'turn') S.phase = 'inFlight';
+  const list = S.shots.get(shooter) || [];
+  list.push({ proj: Physics.launch(shooter, bearing, elevation, speed, startY) });
+  S.shots.set(shooter, list);
+  const delay = loadDelayMs();
+  if (delay > 0) {
+    // Load delay armed: the next shell is ready exactly `delay` after this
+    // one left, landing or not.
+    shooter.nextFireAt = performance.now() + delay;
   }
+  scene3d.setTrace(null, shooter);
+  if (S.mode === 'turn' && shooter.isHuman) S.phase = 'inFlight';
   setStatus(
     shooter.isHuman
       ? shooter === S.humans[0]
@@ -851,24 +907,42 @@ function checkGameOver() {
   return false;
 }
 
-// Destroy a tank for good: cancel any shell it still has in flight (so its
-// trail can never be redrawn), throw a burst of debris in the tank's color,
-// and drop its mesh and ballistic visuals.
+// Destroy a tank for good: cancel any shells it still has in flight (so
+// their shells can never be redrawn), throw a burst of debris in the tank's
+// color, and drop its mesh and ballistic visuals.
 function destroyTank(t) {
-  S.shots.delete(t);
+  const shots = S.shots.get(t);
+  if (shots) {
+    for (const s of shots) scene3d.dropShotVisual(s);
+    S.shots.delete(t);
+  }
   scene3d.explodeTankWreckage(t);
   scene3d.removeTank(t);
 }
 
-function finishShot(shooter) {
-  const { proj } = S.shots.get(shooter);
-  S.shots.delete(shooter);
+// One of the shooter's shells has landed (or hit something). Pull it out of
+// the flight list, draw its persistent trace, and resolve damage / turn flow.
+function finishShot(shooter, shot) {
+  const list = S.shots.get(shooter);
+  if (list) {
+    const i = list.indexOf(shot);
+    if (i !== -1) list.splice(i, 1);
+    if (!list.length) S.shots.delete(shooter);
+  }
+  scene3d.dropShotVisual(shot); // the flying shell is spent; the trace stays
+  const { proj } = shot;
   scene3d.setTrace(proj.points, shooter); // persistent trace of the shot
 
-  // Continuous-style battles (Continuous mode and the CPU-only Demo): the
-  // CPU's cooldown restarts once its shell has landed, so it "thinks" and
-  // fires again a moment later.
-  if (!shooter.isHuman && (S.mode === 'continuous' || S.mode === 'demo'))
+  // Continuous-style battles (Continuous mode and the CPU-only Demo): in
+  // landing mode the CPU's cooldown restarts once its shell has landed, so
+  // it "thinks" and fires again a moment later. In delay mode the cooldown
+  // was already armed when the shell left the barrel (fire()), so there is
+  // nothing to do here.
+  if (
+    !shooter.isHuman &&
+    (S.mode === 'continuous' || S.mode === 'demo') &&
+    S.reloadMode === 'landing'
+  )
     scheduleCpuFire(shooter);
 
   const hitTank = findDirectHit(proj, shooter);
@@ -934,7 +1008,6 @@ function finishShot(shooter) {
       setStatus('Missed!');
       continueTurnAfter(shooter);
     } else if (shooter === S.humans[0] && slidersInPlay()) {
-      fireBtn.disabled = false;
       setStatus('Missed! You can fire again.');
     }
   } else {
@@ -945,14 +1018,11 @@ function finishShot(shooter) {
 }
 
 // After a shot resolves, hand over. In turn mode control passes to the next
-// living tank in roster order; in continuous mode Player 1's FIRE button is
-// simply re-armed once his shell has landed.
+// living tank in roster order; in continuous mode nothing to do — the FIRE
+// button is re-armed (or auto-fire pulls the trigger) by the main loop once
+// the load rules allow another shot.
 function continueTurnAfter(shooter) {
-  if (S.mode === 'turn') {
-    beginTurns(shooter);
-  } else if (shooter === S.humans[0] && slidersInPlay()) {
-    fireBtn.disabled = false;
-  }
+  if (S.mode === 'turn') beginTurns(shooter);
 }
 
 // Turn-mode salvo: control passes to the next living combatant after
@@ -969,13 +1039,14 @@ function beginTurns(afterTank) {
   startTurn(r[i]);
 }
 
-// Begin one tank's turn: humans aim on the shared sliders (hot-seat), CPUs
-// take their shot after a short aiming pause.
+// Begin one tank's turn: humans aim on the shared sliders (hot-seat) and
+// CPUs take their shot after a short aiming pause (plus any load delay still
+// running, in delay mode). Turn mode never auto-fires — Auto-fire only runs
+// in continuous mode.
 function startTurn(tank) {
   S.turnTank = tank;
   if (tank.isHuman) {
     S.phase = 'playerAim';
-    fireBtn.disabled = false;
     syncSliders();
     scene3d.setTankElevation(tank, tank.aim.elev);
     setStatus(
@@ -987,15 +1058,24 @@ function startTurn(tank) {
     S.phase = 'cpuTurn';
     setStatus(`${tank.name} is aiming...`);
     const shot = cpuAim(tank);
+    // In delay mode the CPU also waits out its load delay before firing on
+    // its turn; the pause is otherwise the usual 900 ms aiming beat.
+    const wait = Math.max(
+      900,
+      (tank.nextFireAt || 0) - performance.now()
+    );
     setTimeout(() => {
       if (S.phase !== 'cpuTurn' || S.turnTank !== tank) return;
       fire(tank, shot.bearing, shot.elevation, shot.speed);
-    }, 900);
+    }, wait);
   }
   updateTurnHighlight();
 }
 
 function clearShots() {
+  for (const list of S.shots.values()) {
+    for (const s of list) scene3d.dropShotVisual(s);
+  }
   S.shots.clear();
 }
 
@@ -1039,25 +1119,43 @@ function endGame(playerWon, winnerTank = null, winnerTeam = null) {
   }, 700);
 }
 
-// Continuous mode: each CPU is an independent combatant. It re-aims and fires
-// again a short "thinking" delay after its previous shell resolves, so shells
-// from different CPUs can be in the air at the same time. The main loop polls
-// each CPU's cooldown; no shared round-robin timer.
+// Continuous mode: each CPU is an independent combatant. In landing mode it
+// re-aims and fires again a short "thinking" delay after its previous shell
+// resolves; in load-delay mode the fixed delay from the shot leaving the
+// barrel is the only gate, so shells from different CPUs — and several from
+// one CPU — can be in the air at the same time. The main loop polls each
+// CPU's cooldown; no shared round-robin timer.
 const CPU_THINK_MIN_MS = 900;
 const CPU_THINK_MAX_MS = 4000;
 
 function scheduleCpuFire(cpu) {
-  cpu.nextFire =
-    performance.now() +
-    CPU_THINK_MIN_MS +
-    Math.random() * (CPU_THINK_MAX_MS - CPU_THINK_MIN_MS);
+  const delay = loadDelayMs();
+  if (delay > 0) {
+    // Fixed load delay — but stagger the opening so the first volley doesn't
+    // land all at once; from then on the cadence is exactly the delay.
+    cpu.nextFireAt = performance.now() + delay * Math.random();
+  } else {
+    cpu.nextFire =
+      performance.now() +
+      CPU_THINK_MIN_MS +
+      Math.random() * (CPU_THINK_MAX_MS - CPU_THINK_MIN_MS);
+  }
 }
 
 function updateContinuousFiring() {
   if (S.phase !== 'continuous') return;
   const now = performance.now();
   for (const cpu of S.cpus) {
-    if (cpu.hp > 0 && !S.shots.has(cpu) && now >= cpu.nextFire) {
+    if (cpu.hp <= 0) continue;
+    if (loadDelayMs() > 0) {
+      // Load delay only: the next shot leaves exactly the delay after the
+      // last one, shell in the air or not.
+      if (now >= (cpu.nextFireAt || 0)) {
+        const shot = cpuAim(cpu);
+        fire(cpu, shot.bearing, shot.elevation, shot.speed);
+      }
+    } else if (!S.shots.has(cpu) && now >= cpu.nextFire) {
+      // Landing mode: one shell at a time, then the thinking delay.
       const shot = cpuAim(cpu);
       fire(cpu, shot.bearing, shot.elevation, shot.speed);
     }
@@ -1073,7 +1171,6 @@ function showModeSelect() {
   document.body.classList.remove('demo');
   openOptionsBtn.classList.add('hidden');
   clearShots();
-  fireBtn.disabled = true;
   overlay.classList.add('hidden');
   modeOverlay.classList.remove('hidden');
   buildHud(false); // hide personalities again on the menu
@@ -1092,7 +1189,6 @@ function exitToTitle() {
   overlay.classList.add('hidden');
   modeOverlay.classList.add('hidden');
   openOptionsBtn.classList.add('hidden'); // reappears once the splash is dismissed
-  fireBtn.disabled = true;
   newWind(S.windMode);
   rebuildField(false); // fresh preview field for the title backdrop
   syncSliders();
@@ -1164,7 +1260,6 @@ function startGame(mode) {
   const focus = S.humans[0] || S.cpus[0];
   scene3d.scene.rotation.y = Math.atan2(focus.z, focus.x) - CAM_AZIMUTH;
   setCardsVisible(true); // battle UI appears with the battle
-  fireBtn.disabled = false;
   updateHUD();
   // 2-human continuous: keyboard-only battle — the control panel hides and
   // the two key legends take its place. Demo: no humans at all — the control
@@ -1206,9 +1301,8 @@ function startGame(mode) {
     // land all at once.
     S.cpus.forEach((c) => scheduleCpuFire(c));
   } else {
-    S.turnTank = S.humans[0];
-    S.phase = 'playerAim';
-    syncSliders();
+    // Turn-based: Player 1 opens the salvo. startTurn seeds the aim/sliders.
+    startTurn(S.humans[0]);
     setStatus(`Turn-based vs ${foeText} — aim with the sliders, then FIRE`);
   }
   updateTurnHighlight();
@@ -1248,18 +1342,30 @@ function frame(ts) {
   // Continuous mode: let each CPU fire independently once its cooldown is up.
   updateContinuousFiring();
 
+  // Auto-fire: human tanks pull their own trigger when the load rules allow.
+  updateAutoFire();
+
+  // The FIRE button mirrors the load rules for the slider-driven human.
+  updateFireButton();
+
   // Shells are culled once they sail well past the (scaled) field, so a
-  // bigger map never stalls a turn on a shell landing off it.
+  // bigger map never stalls a turn on a shell landing off it. In delay mode
+  // a shooter can have several shells in the air at once; each is stepped
+  // and resolved independently.
   const halfField = 700 * MAP_SCALES[S.mapSize];
   for (const shooter of roster()) {
-    const shot = S.shots.get(shooter);
-    if (shot && !shot.proj.done) {
-      Physics.step(shot.proj, dt, S.wind, S.heightFn, halfField);
-      if (shot.proj.done || findDirectHit(shot.proj, shooter)) {
-        finishShot(shooter);
+    const list = S.shots.get(shooter);
+    if (!list) continue;
+    for (let i = list.length - 1; i >= 0; i--) {
+      const shot = list[i];
+      if (!shot.proj.done) {
+        Physics.step(shot.proj, dt, S.wind, S.heightFn, halfField);
+        if (shot.proj.done || findDirectHit(shot.proj, shooter)) {
+          finishShot(shooter, shot);
+        }
       }
+      scene3d.updateProjectile(shot, shooter);
     }
-    scene3d.updateProjectile(shot, shooter);
   }
   scene3d.render(dt);
   requestAnimationFrame(frame);
@@ -1359,6 +1465,10 @@ function clampPickers() {
     b.classList.toggle('hidden', v === 'sides' && sidesNeedsBoth);
     b.classList.toggle('active', v === S.teamsMode);
   });
+  // Auto-fire is a continuous-mode thing (demo runs on the same machinery,
+  // but fields no humans, so it stays a no-op there); turn-based never
+  // auto-fires, so the row hides there.
+  document.getElementById('autofire-row').classList.toggle('hidden', S.gameMode === 'turn');
 }
 
 // CPU player count (1–8; demo can field up to 8) picked on the mode screen;
@@ -1431,6 +1541,32 @@ document.querySelectorAll('.teams-btn').forEach((btn) => {
     S.teamsMode = btn.dataset.teams;
     clampPickers();
     rebuildField(false);
+  });
+});
+
+// Auto-fire picked on the mode screen: Off (you pull the trigger yourself)
+// or On (human tanks fire automatically, with their current aim, whenever
+// the load rules allow). Continuous mode only — clampPickers hides the row
+// in turn-based (and demo fields no humans, so it is a no-op there).
+document.querySelectorAll('.autofire-btn').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('.autofire-btn').forEach((b) =>
+      b.classList.toggle('active', b === btn)
+    );
+    S.autoFire = btn.dataset.autofire === 'on';
+  });
+});
+
+// Reload rule picked on the mode screen: On landing (the classic rule — one
+// shell at a time, the next shot waits for it to land) or a fixed load delay
+// of 2 or 5 seconds (the next shot is ready that long after the last one left
+// the barrel, even if it is still flying). Applies to CPU tanks too.
+document.querySelectorAll('.reload-btn').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('.reload-btn').forEach((b) =>
+      b.classList.toggle('active', b === btn)
+    );
+    S.reloadMode = btn.dataset.reload;
   });
 });
 
