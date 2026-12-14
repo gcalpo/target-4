@@ -11,6 +11,28 @@ function roundedRect(ctx, x, y, w, h, r) {
   else ctx.rect(x, y, w, h);
 }
 
+// Radial-gradient flare texture for the projectile glow sprites: a bright
+// core melting out to full transparency. Drawn once and shared by every
+// flare — each sprite material's color tints it per tank (white for the
+// hot core).
+function makeGlowTexture() {
+  const size = 128;
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  const g = ctx.createRadialGradient(
+    size / 2, size / 2, 0,
+    size / 2, size / 2, size / 2
+  );
+  g.addColorStop(0, 'rgba(255,255,255,1)');
+  g.addColorStop(0.2, 'rgba(255,255,255,0.65)');
+  g.addColorStop(0.5, 'rgba(255,255,255,0.22)');
+  g.addColorStop(1, 'rgba(255,255,255,0)');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, size, size);
+  return new THREE.CanvasTexture(canvas);
+}
+
 export class Scene3D {
   constructor(canvas) {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
@@ -73,6 +95,12 @@ export class Scene3D {
     // traceVisuals, one per shooter, redrawn on every landing ---
     this.shotVisuals = new Map();
     this.traceVisuals = new Map();
+
+    // Scene time, advanced in render(dt): drives the projectile flare
+    // pulsing, so every in-flight shell animates off one clock.
+    this.clock = 0;
+    // One shared radial-gradient texture for every projectile flare sprite.
+    this.glowTexture = makeGlowTexture();
 
     this.tankMeshes = new Map();
     this.explosions = [];
@@ -508,9 +536,11 @@ export class Scene3D {
     return hits.length ? hits[0].point : null;
   }
 
-  // Lazily build (and remember) the shell + trail pair for one in-flight
-  // shot, keyed by the shot object so several shells from the same tank can
-  // fly at once. Tinted to match the shooter's tank color.
+  // Lazily build (and remember) one in-flight shot's visuals: the shell and
+  // its trail, plus a two-layer flare — a tank-tinted halo and a white-hot
+  // core — that pulses as the shell flies. Keyed by the shot object so
+  // several shells from the same tank can fly at once. Tinted to match the
+  // shooter's tank color.
   shotVisual(shot, shooter) {
     let v = this.shotVisuals.get(shot);
     if (!v) {
@@ -530,8 +560,32 @@ export class Scene3D {
         new THREE.LineBasicMaterial({ color: tankColor, transparent: true, opacity: 0.9 })
       );
       trail.visible = false;
-      this.scene.add(shell, trail);
-      v = { shell, trail };
+      // The flare: additive camera-facing sprites sharing the one gradient
+      // texture — the halo wears the tank color, the core stays white-hot.
+      // Each shot draws its own pulse phase so overlapping shells never
+      // glow in lockstep.
+      const halo = new THREE.Sprite(
+        new THREE.SpriteMaterial({
+          map: this.glowTexture,
+          color: tankColor,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+          transparent: true,
+        })
+      );
+      const core = new THREE.Sprite(
+        new THREE.SpriteMaterial({
+          map: this.glowTexture,
+          color: 0xffffff,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+          transparent: true,
+        })
+      );
+      halo.visible = false;
+      core.visible = false;
+      this.scene.add(shell, trail, halo, core);
+      v = { shell, trail, halo, core, phase: Math.random() * Math.PI * 2 };
       this.shotVisuals.set(shot, v);
     }
     return v;
@@ -539,21 +593,40 @@ export class Scene3D {
 
   updateProjectile(shot, shooter) {
     if (!shot || !shot.proj || shot.proj.done) {
-      // Hide this shot's shell/trail if its visuals already exist — peeking
-      // instead of building lazily, so a shot cleared out from under it
-      // (game over) can't leave a shell frozen mid-air.
+      // Hide this shot's shell/trail/flare if its visuals already exist —
+      // peeking instead of building lazily, so a shot cleared out from under
+      // it (game over) can't leave a shell frozen mid-air.
       const v = this.shotVisuals.get(shot);
       if (v) {
         v.shell.visible = false;
         v.trail.visible = false;
+        v.halo.visible = false;
+        v.core.visible = false;
       }
       return;
     }
     const v = this.shotVisual(shot, shooter);
     v.shell.visible = true;
     v.shell.position.copy(shot.proj.pos);
+    // Flare animation: a slow breathing pulse drives the shell's swell and
+    // glow, the halo's size and brightness, and the core's counter-pulse,
+    // with a faster flicker riding on top of the halo and trail.
+    const t = this.clock;
+    const s = Math.sin(t * 11 + v.phase);
+    const flicker = Math.sin(t * 27 + v.phase * 1.9);
+    v.shell.scale.setScalar(1 + 0.15 * s);
+    v.shell.material.emissiveIntensity = 0.9 + 0.35 * s;
+    v.halo.visible = true;
+    v.halo.position.copy(shot.proj.pos);
+    v.halo.scale.setScalar(34 * (1 + 0.22 * s + 0.08 * flicker));
+    v.halo.material.opacity = 0.7 + 0.15 * s;
+    v.core.visible = true;
+    v.core.position.copy(shot.proj.pos);
+    v.core.scale.setScalar(15 * (1 + 0.3 * s));
+    v.core.material.opacity = 0.8 + 0.2 * s;
     if (shot.proj.points.length > 1) {
       v.trail.visible = true;
+      v.trail.material.opacity = 0.85 + 0.1 * flicker;
       // Rebuild instead of writing into a stale buffer: setFromPoints on an
       // existing geometry with a smaller buffer fails, which can throw
       // mid-turn and wedge the game.
@@ -564,22 +637,27 @@ export class Scene3D {
     }
   }
 
-  // Drop one spent shot's shell/trail pair (its shell has landed or its tank
-  // was destroyed). The persistent trace stays on the field.
+  // Drop one spent shot's shell/trail pair and flare sprites (its shell has
+  // landed or its tank was destroyed). The persistent trace stays on the
+  // field. The flare sprites share the one glow texture — and the internal
+  // sprite geometry — with every other flare, so only their own materials
+  // are disposed.
   dropShotVisual(shot) {
     const v = this.shotVisuals.get(shot);
     if (!v) return;
-    this.scene.remove(v.shell, v.trail);
+    this.scene.remove(v.shell, v.trail, v.halo, v.core);
     v.shell.geometry.dispose();
     v.shell.material.dispose();
     v.trail.geometry.dispose();
     v.trail.material.dispose();
+    v.halo.material.dispose();
+    v.core.material.dispose();
     this.shotVisuals.delete(shot);
   }
 
-  // Drop every shell/trail pair and every landed trace. A fresh game replaces
-  // the tank objects, and their old visuals would otherwise linger in the
-  // scene (stale traces) and leak memory.
+  // Drop every shell/trail pair, flare, and landed trace. A fresh game
+  // replaces the tank objects, and their old visuals would otherwise linger
+  // in the scene (stale traces) and leak memory.
   clearShotVisuals() {
     for (const v of this.shotVisuals.values()) {
       for (const obj of [v.shell, v.trail]) {
@@ -587,6 +665,9 @@ export class Scene3D {
         obj.geometry.dispose();
         obj.material.dispose();
       }
+      this.scene.remove(v.halo, v.core);
+      v.halo.material.dispose();
+      v.core.material.dispose();
     }
     this.shotVisuals.clear();
     for (const t of this.traceVisuals.values()) {
@@ -740,6 +821,7 @@ export class Scene3D {
   }
 
   render(dt) {
+    this.clock += dt; // drives the projectile flare pulsing
     this.controls.update();
     this.updateWreckage(dt);
     for (let i = this.explosions.length - 1; i >= 0; i--) {
