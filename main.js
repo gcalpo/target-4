@@ -922,6 +922,11 @@ function destroyTank(t) {
 
 // One of the shooter's shells has landed (or hit something). Pull it out of
 // the flight list, draw its persistent trace, and resolve damage / turn flow.
+// A shell that sails off the battlefield edge is culled by physics far from
+// any tank: it never truly lands on the field, so it gets no fireball
+// floating over the void, no impact boom, and no trace arcing into the dark
+// past the map edge — but the shot still resolves (CPU cooldowns restart,
+// turns hand over, and the damage scan finds nothing out there anyway).
 function finishShot(shooter, shot) {
   const list = S.shots.get(shooter);
   if (list) {
@@ -929,9 +934,8 @@ function finishShot(shooter, shot) {
     if (i !== -1) list.splice(i, 1);
     if (!list.length) S.shots.delete(shooter);
   }
-  scene3d.dropShotVisual(shot); // the flying shell is spent; the trace stays
+  scene3d.dropShotVisual(shot); // the flying shell is spent
   const { proj } = shot;
-  scene3d.setTrace(proj.points, shooter); // persistent trace of the shot
 
   // Continuous-style battles (Continuous mode and the CPU-only Demo): in
   // landing mode the CPU's cooldown restarts once its shell has landed, so
@@ -944,6 +948,16 @@ function finishShot(shooter, shot) {
     S.reloadMode === 'landing'
   )
     scheduleCpuFire(shooter);
+
+  // Off the map (past the ground mesh's edge): resolve quietly — no trace,
+  // no fireball, no boom.
+  const halfMesh = 700 * MAP_SCALES[S.mapSize];
+  if (Math.abs(proj.pos.x) > halfMesh || Math.abs(proj.pos.z) > halfMesh) {
+    if (S.mode === 'turn') continueTurnAfter(shooter);
+    return;
+  }
+
+  scene3d.setTrace(proj.points, shooter); // persistent trace of the shot
 
   const hitTank = findDirectHit(proj, shooter);
   if (hitTank) {
