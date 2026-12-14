@@ -1384,10 +1384,19 @@ function frame(ts) {
     if (!list) continue;
     for (let i = list.length - 1; i >= 0; i--) {
       const shot = list[i];
+      // A shell can be consumed mid-loop: finishShot resolves it right here,
+      // and a game ending inside finishShot clears every list (clearShots).
+      // Re-check that the shell is still tracked before stepping or drawing
+      // it — updateProjectile rebuilds a spent shell's visuals lazily, and a
+      // shell that is no longer tracked would never be hidden or dropped
+      // again, freezing its shell + trail on the field forever.
+      const live = S.shots.get(shooter);
+      if (!live || live.indexOf(shot) === -1) continue;
       if (!shot.proj.done) {
         Physics.step(shot.proj, dt, S.wind, S.heightFn, halfField);
         if (shot.proj.done || findDirectHit(shot.proj, shooter)) {
           finishShot(shooter, shot);
+          continue; // resolved: finishShot already dropped its visuals
         }
       }
       scene3d.updateProjectile(shot, shooter);
