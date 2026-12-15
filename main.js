@@ -448,11 +448,13 @@ function makeHumans(n) {
       name: n === 1 ? 'You' : `PLAYER ${i + 1}`,
       aim: { dir: 315, elev: 45, vel: 700 },
       // In-world aim indicator state (see updateAimLabels): cardHeat is the
-      // name/HP card's opacity (ducks out while aiming); each channel has a heat
-      // (0..1) plus a grace timer that keeps the cue lit briefly after its key
-      // lifts. _driven / _dirHeld / _elevHeld / _powerHeld are set per frame by
-      // applyHeldKeys.
+      // name/HP card's opacity (ducks out instantly while aiming) and cardIdle
+      // counts seconds since the player stopped driving it, gating the card's
+      // fade back in; each channel has a heat (0..1) plus a grace timer that
+      // keeps the cue lit briefly after its key lifts. _driven / _dirHeld /
+      // _elevHeld / _powerHeld are set per frame by applyHeldKeys.
       cardHeat: 1,
+      cardIdle: 0,
       arrowHeat: 0,
       arrowHold: 0,
       arcHeat: 0,
@@ -599,25 +601,20 @@ function updateAimReadouts() {
 // beside it, and each fades on its own channel so only the value being adjusted
 // is highlighted. While a key is held the cue rises to full; once the key lifts
 // it stays lit for AIM_HOLD seconds (a short grace period so the final number
-// is readable), then fades out. The name/HP card ducks out (cardHeat → 0) while
-// any of the three values is being changed. applyHeldKeys sets the `_driven` /
-// `_dirHeld` / `_elevHeld` / `_powerHeld` flags each frame.
+// is readable), then fades out. The name/HP card ducks out the INSTANT any of
+// the three values starts changing, and once the player stops it waits
+// CARD_RETURN_DELAY seconds before fading back in. applyHeldKeys sets the
+// `_driven` / `_dirHeld` / `_elevHeld` / `_powerHeld` flags each frame.
 const AIM_LABEL_RISE = 1 / 0.15; // heat gained per second while a key is held
 const AIM_LABEL_FALL = 1 / 0.6;  // heat lost per second once the grace expires
 const AIM_HOLD = 0.45;           // seconds a cue stays lit after its key lifts
+const CARD_RETURN_DELAY = 0.8;   // idle seconds before the card starts fading in
 
 // Advance one indicator's heat toward its target; returns [heat, holdTimer].
 function stepHeat(heat, hold, active, dt) {
   if (active) return [Math.min(1, heat + AIM_LABEL_RISE * dt), AIM_HOLD];
   if (hold > 0) return [heat, Math.max(0, hold - dt)]; // grace: stay lit
   return [Math.max(0, heat - AIM_LABEL_FALL * dt), 0]; // then fade out
-}
-
-// Ease the card's opacity toward its target (1 = shown, 0 = ducked out).
-function easeHeat(heat, target, dt) {
-  if (target > heat) return Math.min(1, heat + AIM_LABEL_RISE * dt);
-  if (target < heat) return Math.max(0, heat - AIM_LABEL_FALL * dt);
-  return heat;
 }
 
 function updateAimLabels(dt) {
@@ -628,8 +625,19 @@ function updateAimLabels(dt) {
       h.powerHeat = 0;
       continue;
     }
-    // Name/HP card: fade out while any value is being changed, back in when idle.
-    h.cardHeat = easeHeat(h.cardHeat, h._driven ? 0 : 1, dt);
+    // Name/HP card: ducks out instantly while any value is being changed; once
+    // idle it waits CARD_RETURN_DELAY seconds, then fades back in.
+    if (h._driven) {
+      h.cardHeat = 0;
+      h.cardIdle = 0;
+    } else if (h.cardHeat >= 1) {
+      h.cardIdle = 0;
+    } else {
+      h.cardIdle += dt;
+      if (h.cardIdle >= CARD_RETURN_DELAY) {
+        h.cardHeat = Math.min(1, h.cardHeat + AIM_LABEL_RISE * dt);
+      }
+    }
     scene3d.setCardOpacity(h, h.cardHeat);
     // Ground aim arrow + direction number: only while turning the turret.
     const arrow = stepHeat(h.arrowHeat, h.arrowHold, h._dirHeld, dt);
