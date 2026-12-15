@@ -658,8 +658,8 @@ export class Scene3D {
   // grows upward from the base as power rises (200 → 1000), with the numeric
   // velocity printed beside its top end. The bar is a square-section column —
   // identical from every viewing angle, so it needs no billboarding — and it
-  // stands on the camera's right of the tank, so it always reads as sitting
-  // "next to" the tank from any orbit angle. The fill is scaled in place (no
+  // stands fixed to the tank's right (world +X), so it stays beside the tank
+  // no matter which way the viewer orbits. The fill is scaled in place (no
   // geometry rebuild); the base follows the terrain under the bar.
   setPowerBar(tank, opacity, vel) {
     const entry = this.tankMeshes.get(tank);
@@ -682,6 +682,12 @@ export class Scene3D {
       fillGeo.translate(0, H / 2, 0);
       const fill = new THREE.Mesh(fillGeo, new THREE.MeshBasicMaterial({ color: entry.colorHex, transparent: true, depthWrite: false }));
       fill.position.y = -H / 2;
+      // Transparent objects blend back-to-front, sorted by each object's center
+      // depth — and the fill's centre sits BELOW the track's whenever the bar
+      // is partly filled, which would draw the dark track OVER the colour and
+      // leave the bar looking dark until the fill reaches the very top. Pin
+      // the fill after the track so the colour always reads on top.
+      fill.renderOrder = 1;
       // Numeric readout on a camera-facing sprite, parked beside the top end.
       const canvas = document.createElement('canvas');
       canvas.width = 160;
@@ -702,21 +708,16 @@ export class Scene3D {
     pb.label.material.opacity = opacity;
     const pct = Math.max(0, Math.min(1, (vel - 200) / 800));
     pb.fill.scale.y = Math.max(0.001, pct);
-    // Stand on the camera's right of the tank: the camera's local X axis
-    // projected onto the ground plane (no per-frame allocation).
-    const e = this.camera.matrixWorld.elements;
-    let rx = e[0];
-    let rz = e[2];
-    const len = Math.hypot(rx, rz);
-    if (len < 1e-6) { rx = 1; rz = 0; } else { rx /= len; rz /= len; }
-    const bx = tank.x + rx * D;
-    const bz = tank.z + rz * D;
+    // Stand fixed to the tank's right along world +X — screen-right from the
+    // default camera — so the bar keeps its place no matter which way the
+    // viewer orbits the tank.
+    const bx = tank.x + D;
+    const bz = tank.z;
     const y = this.heightFn ? this.heightFn(bx, bz) : 0;
     // Base just above the ground; the column spans from there up to y+2+H.
     pb.group.position.set(bx, y + 2 + H / 2, bz);
-    // Number beside the bar's top end, on the same side as the offset so it
-    // never hides behind the column from the camera's viewpoint.
-    pb.label.position.set(rx * 40, H / 2 - 10, rz * 40);
+    // Number beside the bar's top end, further along +X so it clears the column.
+    pb.label.position.set(40, H / 2 - 10, 0);
     // Print the velocity number beside the bar.
     const { ctx, texture } = pb;
     drawLabelNumber(ctx, String(Math.round(vel)), 160, 56, 30);

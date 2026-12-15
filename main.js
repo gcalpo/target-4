@@ -174,7 +174,7 @@ const S = {
   terrainType: 'hills', // picked on the mode screen: flat | hills | mountains | peaks
   mapSize: 'small', // picked on the mode screen: small | medium | large
   placement: 'perimeter', // picked on the mode screen: perimeter | random | scatter
-  windMode: 'shifting', // picked on the mode screen: none | steady | shifting
+  windMode: 'steady', // picked on the mode screen: none | steady | shifting
   gameMode: 'continuous', // picked on the mode screen: turn | continuous | demo
   heightFn: makeTerrain('hills'), // terrain height sampler, rebuilt each game
 };
@@ -490,7 +490,7 @@ function makeCpus(n) {
 }
 
 // Initial field behind the Battle Options overlay: matches the on-screen
-// defaults (continuous, shifting wind, 3 CPUs, gentle hills). The wind
+// defaults (continuous, steady wind, 3 CPUs, gentle hills). The wind
 // exists from the start so the flagpole reacts to the wind picker live.
 newWind(S.windMode);
 rebuildField(false);
