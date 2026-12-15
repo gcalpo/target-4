@@ -155,7 +155,10 @@ const S = {
                          // at a time, the next waits for it to land (the
                          // classic rule) — or a fixed load delay in seconds
                          // ('2' / '5'): after that long the next shell may
-                         // leave even while the previous one still flies
+                         // leave even while the previous one still flies.
+                         // Continuous-mode rule — the row hides in turn-based,
+                         // and with auto-fire off only 'landing' exists (the
+                         // delay cadence is an auto-fire feature)
   player: { x: 0, z: 0, hp: 100, facing: 0, name: 'You' }, // alias for humans[0]
   humans: [], // hot-seat keyboard players; humans[0] is "You"
   cpus: [], // free-for-all: each CPU picks its own target
@@ -585,17 +588,25 @@ velInput.addEventListener('input', () => setTankVelocity(sliderTank(), +velInput
 // a shot leaves the barrel, the next one is ready exactly that many seconds
 // later — whether or not the first shell has landed yet. Landing mode (the
 // default) keeps the classic rule: one shell at a time, the next waits for
-// it to land.
+// it to land. Two moot cases, both enforced here and hidden in the picker
+// (clampPickers): turn-based always runs the landing rule (one shell per
+// turn, handed over when it lands), and with auto-fire off the reload is
+// always 'on landing' — the fixed cadence is an auto-fire feature.
 function loadDelayMs() {
+  if (S.mode === 'turn') return 0;
+  if (!S.autoFire) return 0;
   return S.reloadMode === 'landing' ? 0 : +S.reloadMode * 1000;
 }
 
 // Is the shooter allowed to put another shell in the air right now? Landing
-// mode: its current shell must have landed. Load-delay mode: the delay armed
-// when its last shot fired must have elapsed (shells may overlap).
+// mode: its current shell must have landed, and — for a manual human in
+// continuous mode — the think beat armed when the shell resolved must have
+// elapsed. Load-delay mode: the delay armed when its last shot fired must
+// have elapsed (shells may overlap).
 function canFireNow(tank) {
   if (loadDelayMs() > 0) return performance.now() >= (tank.nextFireAt || 0);
-  return !S.shots.has(tank);
+  if (S.shots.has(tank)) return false;
+  return performance.now() >= (tank.nextFire || 0);
 }
 
 // Fire a human's tank, if a shot is allowed right now: the load rules above,
@@ -651,6 +662,11 @@ function updateFireButton() {
 // Battle, Rematch); Escape backs out of the exit confirmation. A focused
 // slider keeps its native arrow-key behaviour, so those keys are never
 // doubled.
+//
+// Turn-based: aiming (and power) stay live between turns — while a shell is
+// in flight or the CPU is taking its turn — so you can pre-set the aim your
+// tank will use when the salvo comes back around. Firing still waits for
+// your turn.
 //
 // In 2-human continuous mode the clusters split between the players and the
 // sliders leave the picture: Player 1 holds WASD + R/F (or -/+) and fires
@@ -720,10 +736,17 @@ window.addEventListener('keyup', (e) => {
 // A window blur (e.g. alt-tab) can swallow the keyup — drop all held keys.
 window.addEventListener('blur', () => heldKeys.clear());
 
-// Continuous key aiming, applied once per frame while a battle is live.
+// Key aiming, applied once per frame while a battle is live. In turn mode
+// aiming stays live between turns too — while the shooter's shell is in
+// flight ('inFlight') or the CPU is taking its turn ('cpuTurn') — so a
+// player can pre-set the aim their tank will use when the salvo comes back
+// around. Continuous mode keeps its single always-aiming phase.
 function applyHeldKeys(dt) {
   if (heldKeys.size === 0) return;
-  if (S.phase !== 'playerAim' && S.phase !== 'continuous') return;
+  const turnAiming =
+    S.mode === 'turn' &&
+    (S.phase === 'playerAim' || S.phase === 'inFlight' || S.phase === 'cpuTurn');
+  if (!turnAiming && S.phase !== 'continuous') return;
   const two = twoHumanContinuous();
 
   const applyAim = (tank, has) => {
@@ -949,6 +972,19 @@ function finishShot(shooter, shot) {
   )
     scheduleCpuFire(shooter);
 
+  // A manual human (auto-fire off) gets the same realistic beat in landing
+  // mode: the gunner loads for a short pause after the shell resolves before
+  // the next shot is ready — no more firing again the instant it lands.
+  // Auto-fire ON keeps pulling the trigger the moment the load rules allow,
+  // and delay mode keeps its fixed muzzle cadence (armed in fire()).
+  if (
+    shooter.isHuman &&
+    S.mode === 'continuous' &&
+    S.reloadMode === 'landing' &&
+    !S.autoFire
+  )
+    shooter.nextFire = performance.now() + thinkDelayMs();
+
   // Off the map (past the ground mesh's edge): resolve quietly — no trace,
   // no fireball, no boom.
   const halfMesh = 700 * MAP_SCALES[S.mapSize];
@@ -1054,9 +1090,8 @@ function beginTurns(afterTank) {
 }
 
 // Begin one tank's turn: humans aim on the shared sliders (hot-seat) and
-// CPUs take their shot after a short aiming pause (plus any load delay still
-// running, in delay mode). Turn mode never auto-fires — Auto-fire only runs
-// in continuous mode.
+// CPUs take their shot after a short aiming pause. Turn mode never
+// auto-fires — Auto-fire only runs in continuous mode.
 function startTurn(tank) {
   S.turnTank = tank;
   if (tank.isHuman) {
@@ -1072,16 +1107,11 @@ function startTurn(tank) {
     S.phase = 'cpuTurn';
     setStatus(`${tank.name} is aiming...`);
     const shot = cpuAim(tank);
-    // In delay mode the CPU also waits out its load delay before firing on
-    // its turn; the pause is otherwise the usual 900 ms aiming beat.
-    const wait = Math.max(
-      900,
-      (tank.nextFireAt || 0) - performance.now()
-    );
+    // The usual 900 ms aiming beat before the CPU pulls the trigger.
     setTimeout(() => {
       if (S.phase !== 'cpuTurn' || S.turnTank !== tank) return;
       fire(tank, shot.bearing, shot.elevation, shot.speed);
-    }, wait);
+    }, 900);
   }
   updateTurnHighlight();
 }
@@ -1139,8 +1169,15 @@ function endGame(playerWon, winnerTank = null, winnerTeam = null) {
 // barrel is the only gate, so shells from different CPUs — and several from
 // one CPU — can be in the air at the same time. The main loop polls each
 // CPU's cooldown; no shared round-robin timer.
-const CPU_THINK_MIN_MS = 900;
-const CPU_THINK_MAX_MS = 4000;
+// The think beat is shared with a manual human's reload pause in continuous
+// landing mode (finishShot arms it, canFireNow gates on it): every tank loads
+// between shots on the same realism rule.
+const THINK_MIN_MS = 900;
+const THINK_MAX_MS = 4000;
+
+function thinkDelayMs() {
+  return THINK_MIN_MS + Math.random() * (THINK_MAX_MS - THINK_MIN_MS);
+}
 
 function scheduleCpuFire(cpu) {
   const delay = loadDelayMs();
@@ -1149,10 +1186,7 @@ function scheduleCpuFire(cpu) {
     // land all at once; from then on the cadence is exactly the delay.
     cpu.nextFireAt = performance.now() + delay * Math.random();
   } else {
-    cpu.nextFire =
-      performance.now() +
-      CPU_THINK_MIN_MS +
-      Math.random() * (CPU_THINK_MAX_MS - CPU_THINK_MIN_MS);
+    cpu.nextFire = performance.now() + thinkDelayMs();
   }
 }
 
@@ -1504,6 +1538,19 @@ function clampPickers() {
   // but fields no humans, so it stays a no-op there); turn-based never
   // auto-fires, so the row hides there.
   document.getElementById('autofire-row').classList.toggle('hidden', S.gameMode === 'turn');
+  // Reload is a continuous-mode thing too: turn-based seats exactly one shell
+  // per turn and hands over only when it lands, so shells can never overlap
+  // and the delay rule is moot — the row hides there (and loadDelayMs ignores
+  // the picker in turn mode either way). With auto-fire off the rule is always
+  // 'on landing' — a fixed muzzle cadence is an auto-fire feature — so the
+  // 2s/5s options don't exist, a stale delay selection falls back to landing,
+  // and the row keeps showing the enforced rule alone.
+  if (!S.autoFire) S.reloadMode = 'landing';
+  document.getElementById('reload-row').classList.toggle('hidden', S.gameMode === 'turn');
+  document.querySelectorAll('.reload-btn').forEach((b) => {
+    b.classList.toggle('hidden', b.dataset.reload !== 'landing' && !S.autoFire);
+    b.classList.toggle('active', b.dataset.reload === S.reloadMode);
+  });
 }
 
 // CPU player count (1–8; demo can field up to 8) picked on the mode screen;
@@ -1582,20 +1629,27 @@ document.querySelectorAll('.teams-btn').forEach((btn) => {
 // Auto-fire picked on the mode screen: Off (you pull the trigger yourself)
 // or On (human tanks fire automatically, with their current aim, whenever
 // the load rules allow). Continuous mode only — clampPickers hides the row
-// in turn-based (and demo fields no humans, so it is a no-op there).
+// in turn-based (and demo fields no humans, so it is a no-op there). The
+// Reload row follows the toggle: with auto-fire off the delay options don't
+// exist and the rule is forced back to 'on landing' (clampPickers).
 document.querySelectorAll('.autofire-btn').forEach((btn) => {
   btn.addEventListener('click', () => {
     document.querySelectorAll('.autofire-btn').forEach((b) =>
       b.classList.toggle('active', b === btn)
     );
     S.autoFire = btn.dataset.autofire === 'on';
+    clampPickers(); // re-interlock the Reload row with the new auto-fire state
   });
 });
 
 // Reload rule picked on the mode screen: On landing (the classic rule — one
 // shell at a time, the next shot waits for it to land) or a fixed load delay
 // of 2 or 5 seconds (the next shot is ready that long after the last one left
-// the barrel, even if it is still flying). Applies to CPU tanks too.
+// the barrel, even if it is still flying). Applies to CPU tanks too. A
+// continuous-mode rule with an auto-fire interlock: the delay options exist
+// only while auto-fire is on — with it off the row offers just 'On landing'
+// and clampPickers forces the selection (loadDelayMs agrees). Turn-based
+// hides the whole row; one shell per turn always waits for its landing.
 document.querySelectorAll('.reload-btn').forEach((btn) => {
   btn.addEventListener('click', () => {
     document.querySelectorAll('.reload-btn').forEach((b) =>
