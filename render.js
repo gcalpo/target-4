@@ -363,6 +363,16 @@ export class Scene3D {
     texture.needsUpdate = true;
   }
 
+  // Fade a tank's floating name/HP card in or out (opacity 0..1) — used to duck
+  // the "You" card out of the way while the player adjusts aim/angle/velocity.
+  // Only the material opacity is touched; setCardsVisible() still owns the
+  // on/off gate for preview vs. battle, so a hidden card stays hidden here.
+  setCardOpacity(tank, opacity) {
+    const entry = this.tankMeshes.get(tank);
+    if (!entry || !entry.card) return;
+    entry.card.sprite.material.opacity = opacity;
+  }
+
   setTankTransform(tank) {
     const entry = this.tankMeshes.get(tank);
     if (!entry) return;
@@ -395,8 +405,36 @@ export class Scene3D {
       entry.card.sprite.material.dispose();
       entry.card.texture.dispose();
     }
+    if (entry.aimArrow) {
+      // Ground lance + its camera-facing direction label, both scene-level.
+      this.scene.remove(entry.aimArrow.mesh, entry.aimArrow.label);
+      entry.aimArrow.mesh.geometry.dispose();
+      entry.aimArrow.mesh.material.dispose();
+      entry.aimArrow.label.material.dispose();
+      entry.aimArrow.texture.dispose();
+    }
+    if (entry.powerBar) {
+      this.scene.remove(entry.powerBar.group);
+      entry.powerBar.track.geometry.dispose();
+      entry.powerBar.track.material.dispose();
+      entry.powerBar.fill.geometry.dispose();
+      entry.powerBar.fill.material.dispose();
+      // Velocity label: a sprite inside the group — dispose its material and
+      // texture; its geometry is the shared sprite geometry, not ours to free.
+      entry.powerBar.label.material.dispose();
+      entry.powerBar.texture.dispose();
+    }
+    if (entry.aimArc) {
+      // The arc's angle label is a sprite nested in the turret group; free its
+      // material and texture here (the traverse below frees the arc's lines).
+      entry.aimArc.label.material.dispose();
+      entry.aimArc.texture.dispose();
+    }
+    // Everything parented to the tank group (hull, turret, barrel, and the
+    // elevation arc's lines) is disposed here. Sprite geometry is shared across
+    // the whole scene, so sprites are skipped — their owners dispose materials.
     entry.group.traverse((o) => {
-      if (o.geometry) o.geometry.dispose();
+      if (o.geometry && !o.isSprite) o.geometry.dispose();
       if (o.material) o.material.dispose();
     });
     this.tankMeshes.delete(tank);
@@ -407,6 +445,247 @@ export class Scene3D {
     const entry = this.tankMeshes.get(tank);
     if (!entry || !entry.barrelPivot) return;
     entry.barrelPivot.rotation.z = THREE.MathUtils.degToRad(degrees);
+  }
+
+  // --- 3D aim indicators: graphical cues anchored to a tank, shown while the
+  // player drives it with the keyboard (opacity driven by main.js, like the
+  // label). Each is built lazily on first use and tinted with the tank's color.
+  //   setAimArrow  — a flat lance lying on the terrain, pointing where the
+  //                  turret faces (sweeps as you turn).
+  //   setAimArc    — a protractor arc + baseline + end tick in the vertical
+  //                  firing plane, showing how steep the barrel is pitched.
+  //   setPowerBar  — a floating power bar whose fill grows with velocity.
+
+  // Ground aim arrow: a shaft + head laid over the terrain along the aim
+  // bearing, with the numeric direction floated just above it. Vertices are
+  // rewritten in place each update (no per-frame alloc); the terrain is sampled
+  // per vertex so the lance drapes over hills. The label is a scene-level
+  // camera-facing sprite.
+  setAimArrow(tank, opacity, dirDeg) {
+    const entry = this.tankMeshes.get(tank);
+    if (!entry) return;
+    if (opacity <= 0.02) {
+      if (entry.aimArrow) entry.aimArrow.mesh.visible = false;
+      return;
+    }
+    if (!entry.aimArrow) {
+      // 3 triangles (shaft quad + head triangle), non-indexed = 9 verts.
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(27), 3));
+      const mesh = new THREE.Mesh(
+        geo,
+        new THREE.MeshBasicMaterial({
+          color: entry.colorHex,
+          transparent: true,
+          opacity: 1,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+        })
+      );
+      mesh.frustumCulled = false;
+      // Direction number on a camera-facing sprite, floated above the arrow.
+      const canvas = document.createElement('canvas');
+      canvas.width = 128;
+      canvas.height = 64;
+      const texture = new THREE.CanvasTexture(canvas);
+      const label = new THREE.Sprite(
+        new THREE.SpriteMaterial({ map: texture, transparent: true, depthWrite: false })
+      );
+      label.scale.set(52, 26, 1);
+      this.scene.add(mesh, label);
+      entry.aimArrow = { mesh, label, ctx: canvas.getContext('2d'), texture };
+    }
+    const a = entry.aimArrow;
+    a.mesh.visible = true;
+    a.mesh.material.opacity = opacity;
+    a.label.visible = true;
+    a.label.material.opacity = opacity;
+    const rad = (dirDeg * Math.PI) / 180;
+    const ax = Math.cos(rad); // aim direction (world x,z)
+    const az = Math.sin(rad);
+    const px = -az; // perpendicular (left of the aim)
+    const pz = ax;
+    // Local template: [distance along aim, offset across aim] for each vertex.
+    const B = 46; // base offset from the tank centre (clears the hull)
+    const T = 150; // tip distance
+    const NECK = 118; // where the head begins
+    const HW = 7; // shaft half-width
+    const HH = 20; // head half-width
+    const P = [
+      [B, -HW], [NECK, -HW], [NECK, HW], // shaft tri 1
+      [B, -HW], [NECK, HW], [B, HW],     // shaft tri 2
+      [NECK, -HH], [T, 0], [NECK, HH],   // head triangle
+    ];
+    const pos = a.mesh.geometry.attributes.position;
+    const h = (x, z) => (this.heightFn ? this.heightFn(x, z) : 0) + 2.5;
+    for (let i = 0; i < P.length; i++) {
+      const along = P[i][0];
+      const across = P[i][1];
+      const x = tank.x + ax * along + px * across;
+      const z = tank.z + az * along + pz * across;
+      pos.setXYZ(i, x, h(x, z), z);
+    }
+    pos.needsUpdate = true;
+    // Direction number floated just above the arrow's middle.
+    const mid = (B + T) / 2;
+    const lx = tank.x + ax * mid;
+    const lz = tank.z + az * mid;
+    a.label.position.set(lx, h(lx, lz) + 16, lz);
+    const { ctx, texture } = a;
+    const W = 128;
+    const H = 64;
+    ctx.clearRect(0, 0, W, H);
+    ctx.textBaseline = 'middle';
+    ctx.textAlign = 'center';
+    ctx.font = 'bold 34px "Segoe UI", system-ui, sans-serif';
+    ctx.fillStyle = '#e2e8f0';
+    ctx.fillText(Math.round(dirDeg) + '\u00B0', W / 2, H / 2 + 1);
+    texture.needsUpdate = true;
+  }
+
+  // Elevation protractor in the vertical firing plane: a fixed horizontal
+  // baseline, an arc sweeping from 0° up to the current elevation, an end tick,
+  // and the numeric angle printed just outside the arc's end. Parented to the
+  // turret so it yaws with the aim; the arc points are rewritten in place as the
+  // barrel pitches. The label is a camera-facing sprite (it billboards even
+  // though its parent group rotates with the turret).
+  setAimArc(tank, opacity, elevDeg) {
+    const entry = this.tankMeshes.get(tank);
+    if (!entry || !entry.turret) return;
+    if (opacity <= 0.02) {
+      if (entry.aimArc) entry.aimArc.group.visible = false;
+      return;
+    }
+    if (!entry.aimArc) {
+      const g = new THREE.Group();
+      const lineMat = new THREE.LineBasicMaterial({
+        color: entry.colorHex,
+        transparent: true,
+        opacity: 1,
+        depthWrite: false,
+      });
+      const mk = (verts) => {
+        const geo = new THREE.BufferGeometry();
+        geo.setAttribute('position', new THREE.Float32BufferAttribute(verts, 3));
+        return new THREE.Line(geo, lineMat);
+      };
+      const R = 46; // protractor radius
+      const SEG = 20;
+      // Baseline: short horizontal reference (0°) along +X.
+      const base = mk([6, 0, 0, R + 6, 0, 0]);
+      // Arc: SEG+1 points, rewritten each update.
+      const arcGeo = new THREE.BufferGeometry();
+      arcGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array((SEG + 1) * 3), 3));
+      const arc = new THREE.Line(arcGeo, lineMat);
+      // End tick: a short radial mark at the arc's end, rewritten each update.
+      const tickGeo = new THREE.BufferGeometry();
+      tickGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(6), 3));
+      const tick = new THREE.Line(tickGeo, lineMat);
+      // Angle number on a camera-facing sprite, parked just outside the arc end.
+      const canvas = document.createElement('canvas');
+      canvas.width = 128;
+      canvas.height = 64;
+      const texture = new THREE.CanvasTexture(canvas);
+      const label = new THREE.Sprite(
+        new THREE.SpriteMaterial({ map: texture, transparent: true, depthWrite: false })
+      );
+      label.scale.set(52, 26, 1);
+      g.add(base, arc, tick, label);
+      g.position.set(0, 0, 0); // centred on the barrel's elevation pivot
+      entry.turret.add(g);
+      entry.aimArc = { group: g, base, arc, tick, label, ctx: canvas.getContext('2d'), texture, R, SEG, material: lineMat };
+    }
+    const a = entry.aimArc;
+    a.group.visible = true;
+    a.material.opacity = opacity;
+    a.label.material.opacity = opacity;
+    const elev = (elevDeg * Math.PI) / 180;
+    const pos = a.arc.geometry.attributes.position;
+    for (let i = 0; i <= a.SEG; i++) {
+      const t = (elev * i) / a.SEG;
+      pos.setXYZ(i, Math.cos(t) * a.R, Math.sin(t) * a.R, 0);
+    }
+    pos.needsUpdate = true;
+    // Tick: radial segment at the arc's end (R-8 → R+8).
+    const tp = a.tick.geometry.attributes.position;
+    tp.setXYZ(0, Math.cos(elev) * (a.R - 8), Math.sin(elev) * (a.R - 8), 0);
+    tp.setXYZ(1, Math.cos(elev) * (a.R + 8), Math.sin(elev) * (a.R + 8), 0);
+    tp.needsUpdate = true;
+    // Angle number just outside the arc's end, in the firing plane.
+    a.label.position.set(Math.cos(elev) * (a.R + 22), Math.sin(elev) * (a.R + 22), 0);
+    const { ctx, texture } = a;
+    const W = 128;
+    const H = 64;
+    ctx.clearRect(0, 0, W, H);
+    ctx.textBaseline = 'middle';
+    ctx.textAlign = 'center';
+    ctx.font = 'bold 34px "Segoe UI", system-ui, sans-serif';
+    ctx.fillStyle = '#e2e8f0';
+    ctx.fillText(Math.round(elevDeg) + '\u00B0', W / 2, H / 2 + 1);
+    texture.needsUpdate = true;
+  }
+
+  // Velocity power bar: a dark track with a colored fill that grows from the
+  // left as power rises (200 → 1000), plus the numeric velocity printed right
+  // beside it. Faces the camera like a HUD gauge; the fill is scaled in place
+  // (no geometry rebuild).
+  setPowerBar(tank, opacity, vel) {
+    const entry = this.tankMeshes.get(tank);
+    if (!entry) return;
+    if (opacity <= 0.02) {
+      if (entry.powerBar) entry.powerBar.group.visible = false;
+      return;
+    }
+    if (!entry.powerBar) {
+      const L = 120; // full bar length (world units)
+      const group = new THREE.Group();
+      const track = new THREE.Mesh(
+        new THREE.BoxGeometry(L, 9, 9),
+        new THREE.MeshBasicMaterial({ color: 0x0f172a, transparent: true, opacity: 0.85, depthWrite: false })
+      );
+      // Fill geometry shifted so its local origin sits at the LEFT end, letting
+      // scale.x grow the bar rightward from a fixed start.
+      const fillGeo = new THREE.BoxGeometry(L, 7, 7);
+      fillGeo.translate(L / 2, 0, 0);
+      const fill = new THREE.Mesh(fillGeo, new THREE.MeshBasicMaterial({ color: entry.colorHex, transparent: true, depthWrite: false }));
+      fill.position.x = -L / 2;
+      // Numeric readout on a camera-facing sprite, parked just past the bar's
+      // right end so it sits beside the graphic instead of in a card.
+      const canvas = document.createElement('canvas');
+      canvas.width = 160;
+      canvas.height = 56;
+      const texture = new THREE.CanvasTexture(canvas);
+      const label = new THREE.Sprite(
+        new THREE.SpriteMaterial({ map: texture, transparent: true, depthWrite: false })
+      );
+      label.scale.set(64, 22.4, 1);
+      label.position.set(L / 2 + 40, 0, 0);
+      group.add(track, fill, label);
+      const y = this.heightFn ? this.heightFn(tank.x, tank.z) : 0;
+      group.position.set(tank.x, y + 118, tank.z);
+      this.scene.add(group);
+      entry.powerBar = { group, track, fill, label, ctx: canvas.getContext('2d'), texture, L };
+    }
+    const pb = entry.powerBar;
+    pb.group.visible = true;
+    pb.track.material.opacity = 0.85 * opacity;
+    pb.fill.material.opacity = opacity;
+    pb.label.material.opacity = opacity;
+    const pct = Math.max(0, Math.min(1, (vel - 200) / 800));
+    pb.fill.scale.x = Math.max(0.001, pct);
+    // Face the camera so the bar reads as a flat gauge from any angle.
+    pb.group.quaternion.copy(this.camera.quaternion);
+    // Print the velocity number beside the bar.
+    const { ctx, texture } = pb;
+    const W = 160;
+    const H = 56;
+    ctx.clearRect(0, 0, W, H);
+    ctx.textBaseline = 'middle';
+    ctx.textAlign = 'center';
+    ctx.font = 'bold 30px "Segoe UI", system-ui, sans-serif';
+    ctx.fillStyle = '#e2e8f0';
+    ctx.fillText(String(Math.round(vel)), W / 2, H / 2 + 1);
+    texture.needsUpdate = true;
   }
 
   // Wind flagpole at the field centre: a tall pole planted on the terrain

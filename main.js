@@ -447,6 +447,22 @@ function makeHumans(n) {
       colorHex: HUMAN_COLORS[i % HUMAN_COLORS.length],
       name: n === 1 ? 'You' : `PLAYER ${i + 1}`,
       aim: { dir: 315, elev: 45, vel: 700 },
+      // In-world aim indicator state (see updateAimLabels): cardHeat is the
+      // name/HP card's opacity (ducks out while aiming); each channel has a heat
+      // (0..1) plus a grace timer that keeps the cue lit briefly after its key
+      // lifts. _driven / _dirHeld / _elevHeld / _powerHeld are set per frame by
+      // applyHeldKeys.
+      cardHeat: 1,
+      arrowHeat: 0,
+      arrowHold: 0,
+      arcHeat: 0,
+      arcHold: 0,
+      powerHeat: 0,
+      powerHold: 0,
+      _driven: false,
+      _dirHeld: false,
+      _elevHeld: false,
+      _powerHeld: false,
     };
     S.humans.push(h);
   }
@@ -576,6 +592,61 @@ function updateAimReadouts() {
     `${t.aim.dir}\u00B0 \u00B7 ${t.aim.elev}\u00B0 \u00B7 ${t.aim.vel}`;
   aimReadoutP1.textContent = fmt(p1);
   aimReadoutP2.textContent = fmt(p2);
+}
+
+// In-world aim indicator state. Each graphical cue — the ground arrow, the
+// elevation arc, and the power bar — carries its own numeric value printed
+// beside it, and each fades on its own channel so only the value being adjusted
+// is highlighted. While a key is held the cue rises to full; once the key lifts
+// it stays lit for AIM_HOLD seconds (a short grace period so the final number
+// is readable), then fades out. The name/HP card ducks out (cardHeat → 0) while
+// any of the three values is being changed. applyHeldKeys sets the `_driven` /
+// `_dirHeld` / `_elevHeld` / `_powerHeld` flags each frame.
+const AIM_LABEL_RISE = 1 / 0.15; // heat gained per second while a key is held
+const AIM_LABEL_FALL = 1 / 0.6;  // heat lost per second once the grace expires
+const AIM_HOLD = 0.45;           // seconds a cue stays lit after its key lifts
+
+// Advance one indicator's heat toward its target; returns [heat, holdTimer].
+function stepHeat(heat, hold, active, dt) {
+  if (active) return [Math.min(1, heat + AIM_LABEL_RISE * dt), AIM_HOLD];
+  if (hold > 0) return [heat, Math.max(0, hold - dt)]; // grace: stay lit
+  return [Math.max(0, heat - AIM_LABEL_FALL * dt), 0]; // then fade out
+}
+
+// Ease the card's opacity toward its target (1 = shown, 0 = ducked out).
+function easeHeat(heat, target, dt) {
+  if (target > heat) return Math.min(1, heat + AIM_LABEL_RISE * dt);
+  if (target < heat) return Math.max(0, heat - AIM_LABEL_FALL * dt);
+  return heat;
+}
+
+function updateAimLabels(dt) {
+  for (const h of S.humans) {
+    if (h.hp <= 0) {
+      h.arrowHeat = 0;
+      h.arcHeat = 0;
+      h.powerHeat = 0;
+      continue;
+    }
+    // Name/HP card: fade out while any value is being changed, back in when idle.
+    h.cardHeat = easeHeat(h.cardHeat, h._driven ? 0 : 1, dt);
+    scene3d.setCardOpacity(h, h.cardHeat);
+    // Ground aim arrow + direction number: only while turning the turret.
+    const arrow = stepHeat(h.arrowHeat, h.arrowHold, h._dirHeld, dt);
+    h.arrowHeat = arrow[0];
+    h.arrowHold = arrow[1];
+    scene3d.setAimArrow(h, h.arrowHeat, h.aim.dir);
+    // Elevation arc + angle number: only while pitching the barrel.
+    const arc = stepHeat(h.arcHeat, h.arcHold, h._elevHeld, dt);
+    h.arcHeat = arc[0];
+    h.arcHold = arc[1];
+    scene3d.setAimArc(h, h.arcHeat, h.aim.elev);
+    // Power bar + velocity number: only while changing velocity.
+    const power = stepHeat(h.powerHeat, h.powerHold, h._powerHeld, dt);
+    h.powerHeat = power[0];
+    h.powerHold = power[1];
+    scene3d.setPowerBar(h, h.powerHeat, h.aim.vel);
+  }
 }
 
 // Direction slider: yaw the driven tank's turret live, 0–359° in world
@@ -751,12 +822,16 @@ function applyHeldKeys(dt) {
 
   const applyAim = (tank, has) => {
     if (has('left') || has('right')) {
+      tank._driven = true;
+      tank._dirHeld = true;
       let deg = tank.aim.dir;
       if (has('left')) deg -= DIRECTION_SPEED * dt;
       if (has('right')) deg += DIRECTION_SPEED * dt;
       setTankDirection(tank, Math.round(deg));
     }
     if (has('up') || has('down')) {
+      tank._driven = true;
+      tank._elevHeld = true;
       let deg = tank.aim.elev;
       if (has('up')) deg += ELEVATION_SPEED * dt;
       if (has('down')) deg -= ELEVATION_SPEED * dt;
@@ -765,6 +840,8 @@ function applyHeldKeys(dt) {
   };
   const applyPower = (tank, has) => {
     if (has('plus') || has('minus')) {
+      tank._driven = true;
+      tank._powerHeld = true;
       let v = tank.aim.vel;
       if (has('minus')) v -= VELOCITY_SPEED * dt;
       if (has('plus')) v += VELOCITY_SPEED * dt;
@@ -1388,8 +1465,16 @@ function frame(ts) {
   // Variable wind gusting: advance the wind, then mirror it on screen.
   updateWind(dt);
 
-  // Keyboard aiming: apply any held aim/power keys once per frame.
+  // Keyboard aiming: apply any held aim/power keys once per frame. The
+  // per-frame flags (reset here) feed the in-world aim label and indicators.
+  for (const h of S.humans) {
+    h._driven = false;
+    h._dirHeld = false;
+    h._elevHeld = false;
+    h._powerHeld = false;
+  }
   applyHeldKeys(dt);
+  updateAimLabels(dt);
   if (S.wind) {
     scene3d.setWindIndicator(
       S.wind.angle,
