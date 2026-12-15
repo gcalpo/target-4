@@ -81,10 +81,11 @@ function ridged(x, z, seed, octaves) {
 }
 
 // Returns height(x, z) in world units. Flat land is exactly 0 (the historic
-// behavior); gentle hills are rolling highlands around ±100; the mountains
-// type rears up to ±235 with wandering, sharply-ridged ranges; peaks go
-// beyond that — near-vertical country up to ±350, with tighter ridges, a
-// stronger warp, and an extra ultra-fine octave on the slopes.
+// behavior); gentle hills are rolling highlands with layered variety — a
+// broad swell under a medium ripple — topping out well below the mountains;
+// the mountains type rears up to ±235 with wandering, sharply-ridged ranges;
+// peaks go beyond that — near-vertical country up to ±350, with tighter
+// ridges, a stronger warp, and an extra ultra-fine octave on the slopes.
 export function makeTerrain(type) {
   if (type === 'flat') return () => 0;
   // Fresh seed per game — the whole field is sculpted anew.
@@ -112,7 +113,15 @@ export function makeTerrain(type) {
     };
   }
 
-  // 'hills' (and anything unknown): broad, soft rolling highlands — plain
-  // fBm, no ridges, no warp.
-  return (x, z) => 150 * fbm(x / 850, z / 850, seed, 4);
+  // 'hills' (and anything unknown): broad, soft rolling highlands with more
+  // altitude variety than a single noise layer — a slow, wide swell carries
+  // the big rises and falls, while a finer ripple of undulations rides on
+  // top so no two stretches of country look alike. Still plain fBm: no
+  // ridges, no warp, nothing garish — even the tallest crest stays below
+  // the mountains' typical floor, and short of the snow line.
+  return (x, z) => {
+    const swell = fbm(x / 1000, z / 1000, seed, 4);
+    const ripple = fbm(x / 430, z / 430, seed + 17, 4);
+    return 155 * swell + 75 * ripple;
+  };
 }
