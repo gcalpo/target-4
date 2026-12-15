@@ -33,6 +33,80 @@ function makeGlowTexture() {
   return new THREE.CanvasTexture(canvas);
 }
 
+// Charred blast-scar texture: every shell landing drapes one of these dark,
+// irregular decals on the ground — pure eye candy, the terrain is never
+// deformed. Drawn once and shared by every scar; each impact mesh gets its
+// own random spin so the ragged edge never repeats the same silhouette.
+function makeScorchTexture() {
+  const size = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  const c = size / 2;
+
+  // Base char: near-black core held at full strength well past halfway, so
+  // the scar reads as a dark burn even over the dim green ground.
+  const base = ctx.createRadialGradient(c, c, 0, c, c, c);
+  base.addColorStop(0, 'rgba(8,6,4,1)');
+  base.addColorStop(0.5, 'rgba(14,10,7,0.96)');
+  base.addColorStop(0.75, 'rgba(22,16,10,0.8)');
+  base.addColorStop(1, 'rgba(28,20,13,0)');
+  ctx.fillStyle = base;
+  ctx.fillRect(0, 0, size, size);
+
+  // Charred blobs: darker irregular patches scattered around the centre so
+  // the burn reads as broken and organic rather than a perfect disc.
+  ctx.fillStyle = 'rgba(5,4,3,0.6)';
+  for (let i = 0; i < 26; i++) {
+    const a = Math.random() * Math.PI * 2;
+    const d = Math.pow(Math.random(), 0.6) * c * 0.72;
+    const r = (0.06 + Math.random() * 0.16) * size;
+    ctx.beginPath();
+    ctx.ellipse(
+      c + Math.cos(a) * d, c + Math.sin(a) * d,
+      r, r * (0.6 + Math.random() * 0.7), a, 0, Math.PI * 2
+    );
+    ctx.fill();
+  }
+
+  // Nibbled rim: softly erase random bites out of the edge so the outline
+  // is ragged, then mask everything with a radial alpha falloff so the
+  // scar still melts into the ground at its outer boundary.
+  ctx.globalCompositeOperation = 'destination-out';
+  for (let i = 0; i < 14; i++) {
+    const a = Math.random() * Math.PI * 2;
+    const d = c * (0.7 + Math.random() * 0.26);
+    const r = (0.08 + Math.random() * 0.18) * size;
+    const bx = c + Math.cos(a) * d;
+    const by = c + Math.sin(a) * d;
+    const bite = ctx.createRadialGradient(bx, by, 0, bx, by, r);
+    bite.addColorStop(0, 'rgba(0,0,0,0.9)');
+    bite.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = bite;
+    ctx.beginPath();
+    ctx.arc(bx, by, r, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  const mask = ctx.createRadialGradient(c, c, 0, c, c, c);
+  mask.addColorStop(0, 'rgba(0,0,0,1)');
+  mask.addColorStop(0.8, 'rgba(0,0,0,1)');
+  mask.addColorStop(1, 'rgba(0,0,0,0)');
+  // destination-in keeps whatever the bites left and fades it out toward
+  // the rim — the scar melts into the ground instead of ending on a hard
+  // circle.
+  ctx.globalCompositeOperation = 'destination-in';
+  ctx.fillStyle = mask;
+  ctx.fillRect(0, 0, size, size);
+  ctx.globalCompositeOperation = 'source-over';
+
+  return new THREE.CanvasTexture(canvas);
+}
+
+// How many blast scars the field keeps before the oldest ones are retired —
+// a long continuous battle would otherwise carpet the ground and pile up
+// transparent draws.
+const MAX_SCORCH_MARKS = 80;
+
 // Aim-indicator tuning: the graphic meshes (arrow lance, protractor tubes,
 // power bar) peak at this opacity rather than fully solid, so the terrain
 // stays visible through them. The numeric labels keep full opacity and carry
@@ -128,6 +202,20 @@ export class Scene3D {
     // One shared radial-gradient texture for every projectile flare sprite.
     this.glowTexture = makeGlowTexture();
 
+    // Blast scars: one shared charred texture + unlit material for every
+    // landing decal (unlit so the scorch stays dark at any sun angle); the
+    // mesh geometry is per-impact because each disc is draped on the terrain.
+    this.scorchTexture = makeScorchTexture();
+    this.scorchMaterial = new THREE.MeshBasicMaterial({
+      map: this.scorchTexture,
+      transparent: true,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
+    });
+    this.scorchMarks = [];
+
     this.tankMeshes = new Map();
     this.explosions = [];
     this.wreckage = []; // tumbling debris thrown by destroyed tanks
@@ -214,6 +302,13 @@ export class Scene3D {
   // so tanks and explosions sit on the surface. Pass null for flat land.
   setTerrain(heightFn) {
     this.heightFn = heightFn || null;
+    // The old field's blast scars belong to the old terrain — wipe them.
+    // Only the draped geometry dies; the shared texture/material survive.
+    for (const m of this.scorchMarks) {
+      this.scene.remove(m);
+      m.geometry.dispose();
+    }
+    this.scorchMarks.length = 0;
     const s = this.fieldScale || 1;
     // Segments scale with the size so terrain detail per world unit stays
     // the same on bigger maps.
@@ -1052,6 +1147,66 @@ export class Scene3D {
     group.add(flash, pts);
     this.scene.add(group);
     this.explosions.push({ group, flash, pts, vels, t: 0, life: 0.9, scale });
+
+    // The ground keeps the scar: a charred decal draped on the terrain at
+    // the impact point, sized off the blast (bigger shell, bigger burn).
+    this.addScorchMark(x, z, 10 * scale * (0.85 + Math.random() * 0.3));
+  }
+
+  // A blast scar decal: a ringed disc whose every vertex is sampled from the
+  // height sampler and lifted just above the surface (like the grid lines),
+  // so it hugs hills and slopes without deforming anything. The texture is
+  // the shared scorch; a random spin keeps each scar's ragged edge unique.
+  addScorchMark(x, z, radius) {
+    const SEG = 26;                    // segments around the rim
+    const RINGS = [0.45, 0.75, 1.0];   // radial samples, inner → rim
+    const rot = Math.random() * Math.PI * 2;
+    const lift = 0.6;
+    const y = (wx, wz) => (this.heightFn ? this.heightFn(wx, wz) : 0) + lift;
+
+    const pos = [];
+    const uv = [];
+    const idx = [];
+    // Centre vertex.
+    pos.push(x, y(x, z), z);
+    uv.push(0.5, 0.5);
+    for (const f of RINGS) {
+      for (let i = 0; i < SEG; i++) {
+        const a = rot + (i / SEG) * Math.PI * 2;
+        const wx = x + Math.cos(a) * radius * f;
+        const wz = z + Math.sin(a) * radius * f;
+        pos.push(wx, y(wx, wz), wz);
+        uv.push(0.5 + 0.5 * f * Math.cos(a), 0.5 + 0.5 * f * Math.sin(a));
+      }
+    }
+    // Centre fan (wound so the faces point up).
+    for (let i = 0; i < SEG; i++) {
+      const j = (i + 1) % SEG;
+      idx.push(0, 1 + j, 1 + i);
+    }
+    // Quads between consecutive rings.
+    for (let k = 0; k < RINGS.length - 1; k++) {
+      const b = 1 + k * SEG;
+      for (let i = 0; i < SEG; i++) {
+        const j = (i + 1) % SEG;
+        idx.push(b + i, b + j, b + SEG + i);
+        idx.push(b + j, b + SEG + j, b + SEG + i);
+      }
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+    geo.setIndex(idx);
+    geo.computeBoundingSphere();
+    const mesh = new THREE.Mesh(geo, this.scorchMaterial);
+    this.scene.add(mesh);
+    this.scorchMarks.push(mesh);
+    // Retire the oldest scars once the field is full of them.
+    while (this.scorchMarks.length > MAX_SCORCH_MARKS) {
+      const old = this.scorchMarks.shift();
+      this.scene.remove(old);
+      old.geometry.dispose();
+    }
   }
 
   // Wreckage burst for a destroyed tank: chunks in the tank's own turret
